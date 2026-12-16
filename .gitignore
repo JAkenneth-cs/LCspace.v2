@@ -19,9 +19,6 @@ dist/
 # Local files
 *.local
 
-# Mobile app (kept local only, not part of repo)
-mobile/
-
 # OS
 .DS_Store
 Thumbs.db
