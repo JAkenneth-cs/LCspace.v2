@@ -17,12 +17,11 @@ export default class ErrorBoundary extends Component {
       hasError: true,
       errorId: Math.random().toString(36).slice(2, 8).toUpperCase(),
       errorMsg: error?.message || String(error),
-      errorStack: (error?.stack || '').split('\n').slice(0, 4).join('\n'),
+      errorStack: error?.stack || '',
     }
   }
 
   componentDidCatch(error, info) {
-    // In production you'd send this to a monitoring service (e.g. Sentry)
     console.error('[LCspace ErrorBoundary]', error, info)
   }
 
@@ -31,7 +30,7 @@ export default class ErrorBoundary extends Component {
 
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
-        <div className="max-w-md w-full bg-white rounded-2xl border border-gray-200 shadow-sm p-8 text-center">
+        <div className="max-w-xl w-full bg-white rounded-2xl border border-gray-200 shadow-sm p-8 text-center">
 
           <div className="w-14 h-14 bg-red-50 rounded-2xl flex items-center justify-center mx-auto mb-5">
             <AlertTriangle className="w-7 h-7 text-red-500" />
@@ -41,9 +40,17 @@ export default class ErrorBoundary extends Component {
           <p className="text-gray-500 text-sm leading-relaxed mb-1">
             An unexpected error occurred. Your data is safe — please refresh the page to continue.
           </p>
-          <p className="text-gray-400 text-xs mb-6">
+          <p className="text-gray-400 text-xs mb-4">
             Error reference: <span className="font-mono font-bold">{this.state.errorId}</span>
           </p>
+
+          {/* Diagnostic Error Details */}
+          {this.state.errorMsg && (
+            <div className="my-4 p-4 bg-red-50 text-left border border-red-200 rounded-xl text-xs font-mono text-red-800 break-words overflow-auto max-h-56">
+              <div className="font-bold text-red-900 mb-1">{this.state.errorMsg}</div>
+              <pre className="text-[11px] whitespace-pre-wrap text-red-700">{this.state.errorStack}</pre>
+            </div>
+          )}
 
           <button
             onClick={() => window.location.reload()}

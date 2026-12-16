@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { createUserWithEmailAndPassword, deleteUser } from 'firebase/auth'
 import { collection, query, where, getDocs, doc, setDoc, addDoc, serverTimestamp } from 'firebase/firestore'
-import { auth, db } from '../lib/firebase'
+import { auth, db, trackEvent, securityLog } from '../lib/firebase'
 import {
   CheckCircle2, AlertCircle, Eye, EyeOff,
   IdCard, User, AtSign, Lock, Building2, ArrowRight,
@@ -80,6 +80,8 @@ export default function Register() {
 
     const rl = checkRateLimit('register')
     if (!rl.allowed) {
+      trackEvent('register_rate_limited')
+      securityLog('WARNING', 'Registration rate limit hit')
       setError(`Too many registration attempts. Please wait ${formatRetryAfter(rl.retryAfterMs)}.`)
       return
     }
@@ -127,6 +129,8 @@ export default function Register() {
       const activeDup = existSnap.docs.some(d => d.data().status !== 'rejected')
       if (activeDup) {
         await deleteUser(cred.user)
+        trackEvent('register_duplicate_student_id')
+        securityLog('WARNING', 'Registration blocked — duplicate student ID')
         throw new Error('An account with this Student ID already exists.')
       }
 
@@ -147,21 +151,29 @@ export default function Register() {
         password: form.password,
       })
 
-      // Send automated welcome message
-      await addDoc(collection(db, 'admin_messages'), {
-        subject: 'Welcome to LCspace!',
-        message: `Hi ${cleanName},\n\nWelcome to LCspace — the University of Southern Philippines Foundation's collaborative learning hub!\n\nYour account has been submitted for admin review. Once approved, you'll have full access to all LCspace features.\n\n── What you can do in LCspace ──\n\n• Reserve Facility — Book a study room or Makers' Space for your group (2-hour slots, Monday–Friday, 8 AM–4 PM).\n• Cyberspace — Join a virtual collaborative session with real-time whiteboard, video, and chat. Requires a confirmed booking and check-in at the admin desk.\n• My Calendar — View all your upcoming and past reservations in one place.\n• Mail — Send messages to the admin or receive updates about your bookings.\n• Help & Support — Submit a ticket if you need assistance.\n\n── Getting started ──\n\n1. Wait for your account to be confirmed by the admin.\n2. Head to "Reserve Facility" and pick a room, date, and time slot.\n3. Once your booking is confirmed, visit the LCspace desk to check in.\n4. Access Cyberspace during your reserved time window.\n\n── House Rules ──\n\n• Arrive on time — your slot cannot be extended.\n• Leave the room clean and return all equipment.\n• Three no-shows or conduct violations result in a strike. Three strikes suspend your booking privileges.\n\nIf you have any questions, use the Help & Support tab or visit the LCspace counter directly.\n\nWe're glad to have you!\n— The LCspace Administration Team`,
-        recipient_id: cleanId,
-        recipient_uid: cred.user.uid,
-        type: 'welcome',
-        sender_uid: 'system',
-        created_at: serverTimestamp(),
-      })
+      // Send automated welcome message (non-blocking)
+      try {
+        await addDoc(collection(db, 'admin_messages'), {
+          subject: 'Welcome to LCspace!',
+          message: `Hi ${cleanName},\n\nWelcome to LCspace — the University of Southern Philippines Foundation's collaborative learning hub!\n\nYour account has been submitted for admin review. Once approved, you'll have full access to all LCspace features.\n\n── What you can do in LCspace ──\n\n• Reserve Facility — Book a study room or Makers' Space for your group (2-hour slots, Monday–Friday, 8 AM–4 PM).\n• Cyberspace — Join a virtual collaborative session with real-time whiteboard, video, and chat. Requires a confirmed booking and check-in at the admin desk.\n• My Calendar — View all your upcoming and past reservations in one place.\n• Mail — Send messages to the admin or receive updates about your bookings.\n• Help & Support — Submit a ticket if you need assistance.\n\n── Getting started ──\n\n1. Wait for your account to be confirmed by the admin.\n2. Head to "Reserve Facility" and pick a room, date, and time slot.\n3. Once your booking is confirmed, visit the LCspace desk to check in.\n4. Access Cyberspace during your reserved time window.\n\n── House Rules ──\n\n• Arrive on time — your slot cannot be extended.\n• Leave the room clean and return all equipment.\n• Three no-shows or conduct violations result in a strike. Three strikes suspend your booking privileges.\n\nIf you have any questions, use the Help & Support tab or visit the LCspace counter directly.\n\nWe're glad to have you!\n— The LCspace Administration Team`,
+          recipient_id: cleanId,
+          recipient_uid: cred.user.uid,
+          type: 'welcome',
+          sender_uid: 'system',
+          created_at: serverTimestamp(),
+        })
+      } catch (msgErr) {
+        console.warn('Welcome message creation failed:', msgErr)
+      }
 
       try { localStorage.setItem('lc-theme', 'light') } catch { }
+      trackEvent('register_success', { department: cleanDept })
+      securityLog('INFO', 'New student registration submitted', { department: cleanDept })
       setSuccess(true)
       setTimeout(() => navigate('/'), 2500)
     } catch (err) {
+      trackEvent('register_failed', { error_code: err?.code })
+      securityLog('ERROR', 'Registration failed', { error_code: err?.code, error: err?.message })
       setError(mapRegisterError(err))
       setLoading(false)
     }

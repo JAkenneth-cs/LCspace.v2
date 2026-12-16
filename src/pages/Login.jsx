@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { signInWithEmailAndPassword, signOut, sendPasswordResetEmail } from 'firebase/auth'
 import { doc, getDoc, collection, query, where, getDocs } from 'firebase/firestore'
-import { auth, db } from '../lib/firebase'
+import { auth, db, trackEvent, securityLog } from '../lib/firebase'
 import { Mail, Lock, Eye, EyeOff, AlertCircle, CalendarCheck, Users, BookOpen, ArrowRight, ArrowLeft, CheckCircle2 } from 'lucide-react'
 import { checkRateLimit, resetRateLimit, formatRetryAfter } from '../lib/rateLimit'
 import { sanitizeText, sanitizeEmail, isValidUspfEmail, isValidEmail } from '../lib/validation'
@@ -62,6 +62,8 @@ export default function Login() {
     // ── 2. Rate limit ─────────────────────────────────────────
     const rl = checkRateLimit('login')
     if (!rl.allowed) {
+      trackEvent('login_rate_limited', { email_domain: cleanEmail.split('@')[1] })
+      securityLog('WARNING', 'Login rate limit hit', { email_domain: cleanEmail.split('@')[1] })
       setError(`Too many login attempts. Please wait ${formatRetryAfter(rl.retryAfterMs)} before trying again.`)
       return
     }
@@ -88,22 +90,32 @@ export default function Login() {
 
       if (status === 'pending') {
         await signOut(auth)
+        trackEvent('login_blocked_pending', { email_domain: cleanEmail.split('@')[1] })
+        securityLog('INFO', 'Login blocked — account pending approval', { email_domain: cleanEmail.split('@')[1] })
         setError('Your account is pending admin approval. Please wait.')
         setLoading(false); return
       }
       if (status === 'rejected') {
         await signOut(auth)
+        trackEvent('login_blocked_rejected', { email_domain: cleanEmail.split('@')[1] })
+        securityLog('WARNING', 'Login blocked — account rejected', { email_domain: cleanEmail.split('@')[1] })
         setError('Your registration was rejected. Contact the admin.')
         setLoading(false); return
       }
       if (status === 'SUSPENDED') {
         await signOut(auth)
+        trackEvent('login_blocked_suspended', { email_domain: cleanEmail.split('@')[1] })
+        securityLog('WARNING', 'Login blocked — account suspended', { email_domain: cleanEmail.split('@')[1] })
         setError('Your account has been suspended. Contact the admin.')
         setLoading(false); return
       }
+      trackEvent('login_success', { method: 'email' })
+      securityLog('INFO', 'Student login successful')
       navigate('/dashboard')
       resetRateLimit('login')
     } catch (err) {
+      trackEvent('login_failed', { error_code: err?.code, email_domain: cleanEmail.split('@')[1] })
+      securityLog('WARNING', 'Student login failed', { error_code: err?.code, email_domain: cleanEmail.split('@')[1] })
       setError(mapAuthError(err))
       setLoading(false)
     }

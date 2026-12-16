@@ -1,0 +1,201 @@
+<mxfile host="app.diagrams.net">
+  <diagram name="Activity Diagram" id="activity1">
+    <mxGraphModel dx="1422" dy="1600" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="800" pageHeight="1600" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+
+        <!-- ======== START ======== -->
+        <mxCell id="start" value="" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#000000;strokeColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="285" y="10" width="30" height="30" as="geometry"/>
+        </mxCell>
+
+        <!-- ======== ACTIVITIES ======== -->
+        <mxCell id="a1" value="Student logs in to LCspace" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="190" y="65" width="220" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="a2" value="Navigate to Reserve tab" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="190" y="130" width="220" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="a3" value="Select a Room&#xa;(Collaborative 1/2 or Makers' Space 1/2)" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="190" y="195" width="220" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="a4" value="Select Booking Date&#xa;(Mon–Fri, current week)" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="190" y="275" width="220" height="45" as="geometry"/>
+        </mxCell>
+
+        <!-- Decision 1: Past date? -->
+        <mxCell id="d1" value="Is date in&#xa;the past?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="240" y="350" width="120" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="e1" value="Date not selectable" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#f8cecc;strokeColor=#b85450;fontColor=#991B1B;" vertex="1" parent="1">
+          <mxGeometry x="470" y="355" width="180" height="40" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="a5" value="Select Time Slot&#xa;(8–10AM / 10–12PM / 12–2PM / 2–4PM)" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="190" y="445" width="220" height="50" as="geometry"/>
+        </mxCell>
+
+        <!-- Decision 2: Slot booked? -->
+        <mxCell id="d2" value="Is slot&#xa;already booked?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="240" y="525" width="120" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="e2" value="Slot marked 'Booked'" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#f8cecc;strokeColor=#b85450;fontColor=#991B1B;" vertex="1" parent="1">
+          <mxGeometry x="470" y="530" width="180" height="40" as="geometry"/>
+        </mxCell>
+
+        <!-- Decision 3: Slot expired? -->
+        <mxCell id="d3" value="Has slot end&#xa;time passed?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="240" y="620" width="120" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="e3" value="Slot marked 'Past'" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#f8cecc;strokeColor=#b85450;fontColor=#991B1B;" vertex="1" parent="1">
+          <mxGeometry x="470" y="625" width="180" height="40" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="a6" value="Enter Purpose and Group Size" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="190" y="715" width="220" height="40" as="geometry"/>
+        </mxCell>
+
+        <!-- Decision 4: Input valid? -->
+        <mxCell id="d4" value="Input valid&#xa;and sanitized?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="240" y="785" width="120" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="e4" value="Show validation error" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#f8cecc;strokeColor=#b85450;fontColor=#991B1B;" vertex="1" parent="1">
+          <mxGeometry x="470" y="790" width="180" height="40" as="geometry"/>
+        </mxCell>
+
+        <!-- Decision 5: Rate limit? -->
+        <mxCell id="d5" value="Rate limit&#xa;check passed?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="240" y="880" width="120" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="e5" value="Too many attempts — wait" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#f8cecc;strokeColor=#b85450;fontColor=#991B1B;" vertex="1" parent="1">
+          <mxGeometry x="470" y="885" width="180" height="40" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="a7" value="Review Booking Summary" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="190" y="975" width="220" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="a8" value="Submit to Firestore&#xa;(status = 'Pending')" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="190" y="1040" width="220" height="45" as="geometry"/>
+        </mxCell>
+        <mxCell id="a9" value="Show Booking Receipt&#xa;(option to download PNG)" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="190" y="1110" width="220" height="45" as="geometry"/>
+        </mxCell>
+        <mxCell id="a10" value="Admin reviews booking" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="190" y="1185" width="220" height="40" as="geometry"/>
+        </mxCell>
+
+        <!-- Decision 6: Admin decision -->
+        <mxCell id="d6" value="Admin&#xa;decision" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="240" y="1255" width="120" height="60" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="a11" value="Status → Confirmed" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="190" y="1350" width="220" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="a12" value="Status → Cancelled" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#f8cecc;strokeColor=#b85450;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="470" y="1260" width="180" height="40" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="a13" value="Admin checks in student&#xa;(Status → Checked-In)" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="190" y="1420" width="220" height="45" as="geometry"/>
+        </mxCell>
+        <mxCell id="a14" value="Student accesses Cyberspace Session" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="190" y="1495" width="220" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="a15" value="Session complete&#xa;(Status → Done)" style="rounded=1;whiteSpace=wrap;html=1;arcSize=20;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="190" y="1565" width="220" height="45" as="geometry"/>
+        </mxCell>
+
+        <!-- ======== END NODES ======== -->
+        <mxCell id="end1" value="" style="ellipse;html=1;shape=doubleCircle;whiteSpace=wrap;aspect=fixed;fillColor=#000000;strokeColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="285" y="1640" width="30" height="30" as="geometry"/>
+        </mxCell>
+        <mxCell id="end2" value="" style="ellipse;html=1;shape=doubleCircle;whiteSpace=wrap;aspect=fixed;fillColor=#000000;strokeColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="545" y="1330" width="30" height="30" as="geometry"/>
+        </mxCell>
+
+        <!-- ======== MAIN FLOW EDGES ======== -->
+        <mxCell id="f0" value="" style="endArrow=block;html=1;rounded=0;endFill=1;" edge="1" source="start" target="a1" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f1" value="" style="endArrow=block;html=1;rounded=0;endFill=1;" edge="1" source="a1" target="a2" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f2" value="" style="endArrow=block;html=1;rounded=0;endFill=1;" edge="1" source="a2" target="a3" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f3" value="" style="endArrow=block;html=1;rounded=0;endFill=1;" edge="1" source="a3" target="a4" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f4" value="" style="endArrow=block;html=1;rounded=0;endFill=1;" edge="1" source="a4" target="d1" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+
+        <!-- D1 branches -->
+        <mxCell id="f5y" value="Yes" style="endArrow=block;html=1;rounded=0;endFill=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="d1" target="e1" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f5n" value="No" style="endArrow=block;html=1;rounded=0;endFill=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;" edge="1" source="d1" target="a5" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <!-- E1 loop back to A4 -->
+        <mxCell id="f5loop" value="" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;html=1;rounded=0;endFill=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="e1" target="a4" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="690" y="375"/><mxPoint x="690" y="298"/></Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- A5 → D2 -->
+        <mxCell id="f6" value="" style="endArrow=block;html=1;rounded=0;endFill=1;" edge="1" source="a5" target="d2" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <!-- D2 branches -->
+        <mxCell id="f7y" value="Yes" style="endArrow=block;html=1;rounded=0;endFill=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="d2" target="e2" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f7n" value="No" style="endArrow=block;html=1;rounded=0;endFill=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;" edge="1" source="d2" target="d3" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <!-- E2 loop back to A5 -->
+        <mxCell id="f7loop" value="" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;html=1;rounded=0;endFill=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.75;entryDx=0;entryDy=0;" edge="1" source="e2" target="a5" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="690" y="550"/><mxPoint x="690" y="483"/></Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- D3 branches -->
+        <mxCell id="f8y" value="Yes" style="endArrow=block;html=1;rounded=0;endFill=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="d3" target="e3" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f8n" value="No" style="endArrow=block;html=1;rounded=0;endFill=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;" edge="1" source="d3" target="a6" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <!-- E3 loop back to A5 -->
+        <mxCell id="f8loop" value="" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;html=1;rounded=0;endFill=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.25;entryDx=0;entryDy=0;" edge="1" source="e3" target="a5" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="700" y="645"/><mxPoint x="700" y="458"/></Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- A6 → D4 -->
+        <mxCell id="f9" value="" style="endArrow=block;html=1;rounded=0;endFill=1;" edge="1" source="a6" target="d4" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <!-- D4 branches -->
+        <mxCell id="f10n" value="No" style="endArrow=block;html=1;rounded=0;endFill=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="d4" target="e4" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f10y" value="Yes" style="endArrow=block;html=1;rounded=0;endFill=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;" edge="1" source="d4" target="d5" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <!-- E4 loop back to A6 -->
+        <mxCell id="f10loop" value="" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;html=1;rounded=0;endFill=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="e4" target="a6" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="690" y="810"/><mxPoint x="690" y="735"/></Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- D5 branches -->
+        <mxCell id="f11n" value="No" style="endArrow=block;html=1;rounded=0;endFill=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="d5" target="e5" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f11y" value="Yes" style="endArrow=block;html=1;rounded=0;endFill=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;" edge="1" source="d5" target="a7" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <!-- E5 loop back to A6 -->
+        <mxCell id="f11loop" value="" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;html=1;rounded=0;endFill=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.75;entryDx=0;entryDy=0;" edge="1" source="e5" target="a6" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="700" y="905"/><mxPoint x="700" y="748"/></Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- A7 → A8 → A9 → A10 → D6 -->
+        <mxCell id="f12" value="" style="endArrow=block;html=1;rounded=0;endFill=1;" edge="1" source="a7" target="a8" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f13" value="" style="endArrow=block;html=1;rounded=0;endFill=1;" edge="1" source="a8" target="a9" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f14" value="" style="endArrow=block;html=1;rounded=0;endFill=1;" edge="1" source="a9" target="a10" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f15" value="" style="endArrow=block;html=1;rounded=0;endFill=1;" edge="1" source="a10" target="d6" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+
+        <!-- D6 branches -->
+        <mxCell id="f16c" value="Confirm" style="endArrow=block;html=1;rounded=0;endFill=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;" edge="1" source="d6" target="a11" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f16x" value="Cancel" style="endArrow=block;html=1;rounded=0;endFill=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="d6" target="a12" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+
+        <!-- Cancelled → End2 -->
+        <mxCell id="f17" value="" style="endArrow=block;html=1;rounded=0;endFill=1;" edge="1" source="a12" target="end2" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+
+        <!-- A11 → A13 → A14 → A15 → End1 -->
+        <mxCell id="f18" value="" style="endArrow=block;html=1;rounded=0;endFill=1;" edge="1" source="a11" target="a13" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f19" value="" style="endArrow=block;html=1;rounded=0;endFill=1;" edge="1" source="a13" target="a14" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f20" value="" style="endArrow=block;html=1;rounded=0;endFill=1;" edge="1" source="a14" target="a15" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f21" value="" style="endArrow=block;html=1;rounded=0;endFill=1;" edge="1" source="a15" target="end1" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

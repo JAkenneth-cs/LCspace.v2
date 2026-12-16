@@ -13,13 +13,19 @@ import {
   Mic, MicOff, Camera, CameraOff, ScreenShare, ScreenShareOff,
   PhoneOff, PenLine, Eraser, ChevronLeft, Users, Clock, Trash2,
   UserPlus, MessageSquare, Send, X, UserX,
-  Check, AlertCircle, FlipHorizontal2, LayoutGrid, Maximize2, AlignJustify,
-  Pin, PinOff, WifiOff, Type
+  Check, AlertCircle, FlipHorizontal2, LayoutGrid, Maximize2, Minimize2, AlignJustify,
+  Pin, PinOff, WifiOff, Type, Volume2, Minus
 } from 'lucide-react'
 
 // ── Agora RTC (managed cloud SFU — handles NAT/TURN/relay automatically) ─────
 const AGORA_APP_ID = import.meta.env.VITE_AGORA_APP_ID
 const AGORA_APP_CERTIFICATE = import.meta.env.VITE_AGORA_APP_CERTIFICATE || ''
+
+// Standard 16:9 widescreen HD camera configuration to prevent sensor/aspect crop
+const CAMERA_TRACK_CONFIG = {
+  encoderConfig: '720p_1',
+  optimizationMode: 'detail'
+}
 
 function buildAgoraToken(channelName, uid) {
   if (!AGORA_APP_CERTIFICATE) return null
@@ -92,15 +98,24 @@ const fmtTimeRemaining = secs => {
 
 function VideoTile({ stream, name, isLocal, onRemove, cameraOn, isSpotlight, compact, mirror, onMirror, onClick, remoteMicOn, remoteCameraOn, isPinned, onPin, isReconnecting, localMicOn, coverFill }) {
   const videoRef = useRef(null)
+  const [fitMode, setFitMode] = useState(coverFill ? 'cover' : 'contain')
 
   useEffect(() => {
     const el = videoRef.current
-    if (!el || !stream) return
-    if (el.srcObject === stream) return
-    el.srcObject = stream
-    el.play().catch(err => {
-      if (err.name !== 'AbortError') console.warn(`[VideoTile] play error for ${name}:`, err.message)
-    })
+    if (!el) return
+    if (!stream) {
+      if (el.srcObject) el.srcObject = null
+      return
+    }
+    if (el.srcObject !== stream) {
+      el.srcObject = stream
+    }
+    const playPromise = el.play()
+    if (playPromise !== undefined) {
+      playPromise.catch(err => {
+        if (err.name !== 'AbortError') console.warn(`[VideoTile] play error for ${name}:`, err.message)
+      })
+    }
   }, [stream, name])
 
   const initial = (name || '?')[0].toUpperCase()
@@ -129,8 +144,21 @@ function VideoTile({ stream, name, isLocal, onRemove, cameraOn, isSpotlight, com
         ref={videoRef}
         autoPlay playsInline muted={true}
         style={mirror ? { transform: 'scaleX(-1)' } : undefined}
-        className={`w-full h-full transition-opacity duration-500 ${isSpotlight ? (coverFill ? 'object-cover' : 'object-contain') : 'object-cover'} ${showAvatar ? 'opacity-0' : 'opacity-100'}`}
+        className={`w-full h-full transition-opacity duration-500 ${fitMode === 'cover' ? 'object-cover' : 'object-contain'} ${showAvatar ? 'opacity-0' : 'opacity-100'}`}
       />
+
+      {/* Fit / Fill toggle button */}
+      {!showAvatar && (
+        <button
+          onClick={e => { e.stopPropagation(); setFitMode(m => m === 'contain' ? 'cover' : 'contain') }}
+          title={fitMode === 'contain' ? 'Zoom to fill frame' : 'Fit whole video (no zoom)'}
+          className={`absolute top-3 z-30 p-2 rounded-xl bg-black/55 backdrop-blur-md text-white/60 hover:text-white hover:bg-black/75 transition-all opacity-0 group-hover:opacity-100 border border-white/10 ${
+            onMirror ? 'right-12' : onPin && !isLocal ? 'right-12' : 'right-3'
+          }`}
+        >
+          {fitMode === 'contain' ? <Maximize2 size={13} /> : <Minimize2 size={13} />}
+        </button>
+      )}
 
       {/* Mirror toggle — local tile only, top-right corner */}
       {onMirror && (
@@ -325,6 +353,7 @@ export default function Session() {
   const [screenStream, setScreenStream] = useState(null)
   const [dialog, setDialog] = useState(null)
   const [mediaError, setMediaError] = useState(null)
+  const [audioAutoplayBlocked, setAudioAutoplayBlocked] = useState(false)
   const [joined, setJoined] = useState(false)
   const [joining, setJoining] = useState(false)
   // True once a REAL booking/invite session has loaded (not the placeholder default).
@@ -778,6 +807,10 @@ export default function Session() {
 
   async function startAgora(sid, myUid) {
     const agoraUid = hashToAgoraUid(myUid)
+    AgoraRTC.onAudioAutoplayFailed = () => {
+      console.warn('[Agora] Audio autoplay was blocked by browser')
+      setAudioAutoplayBlocked(true)
+    }
     const client = AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' })
     agoraClientRef.current = client
 
@@ -798,7 +831,13 @@ export default function Session() {
         const stream = new MediaStream([user.videoTrack.getMediaStreamTrack()])
         setRemoteStreams(prev => ({ ...prev, [firebaseUid || String(user.uid)]: stream }))
       }
-      if (mediaType === 'audio' && user.audioTrack) user.audioTrack.play()
+      if (mediaType === 'audio' && user.audioTrack) {
+        try {
+          user.audioTrack.play()
+        } catch (e) {
+          console.warn('[Agora] audioTrack.play failed:', e)
+        }
+      }
     })
     client.on('user-unpublished', async (user, mediaType) => {
       // SDK v4.5+ no longer auto-unsubscribes on user-unpublished — must be explicit.
@@ -817,10 +856,24 @@ export default function Session() {
       if (firebaseUid) delete agoraToFirebaseRef.current[user.uid]
     })
 
-    const audioTrack = await AgoraRTC.createMicrophoneAudioTrack()
-    const videoTrack = await AgoraRTC.createCameraVideoTrack()
+    const audioTrack = await AgoraRTC.createMicrophoneAudioTrack().catch(err => {
+      console.warn('[Agora] Microphone access failed or denied:', err)
+      return null
+    })
+    const videoTrack = await AgoraRTC.createCameraVideoTrack(CAMERA_TRACK_CONFIG).catch(err => {
+      console.warn('[Agora] Camera access failed or denied:', err)
+      return null
+    })
+
+    if (!audioTrack && !videoTrack) {
+      throw new Error('Could not access microphone or camera. Please allow permissions in your browser.')
+    }
+
     localAudioTrackRef.current = audioTrack
     localVideoTrackRef.current = videoTrack
+    setMicOn(!!audioTrack)
+    setCameraOn(!!videoTrack)
+
     const token = buildAgoraToken(sid, agoraUid)
     await client.join(AGORA_APP_ID, sid, token, agoraUid)
 
@@ -841,18 +894,29 @@ export default function Session() {
       if (remoteUser.hasAudio && !remoteUser.audioTrack) {
         try {
           await client.subscribe(remoteUser, 'audio')
-          if (remoteUser.audioTrack) remoteUser.audioTrack.play()
+          if (remoteUser.audioTrack) {
+            remoteUser.audioTrack.play()
+          }
         } catch (e) {
           console.warn('[Agora] pre-join audio subscribe failed for uid', remoteUser.uid, e)
         }
       }
     }
 
-    await client.publish([audioTrack, videoTrack])
+    const tracksToPublish = [audioTrack, videoTrack].filter(Boolean)
+    if (tracksToPublish.length > 0) {
+      await client.publish(tracksToPublish)
+    }
+
     // Create local stream AFTER publish so the track pipeline is fully active
-    const localStream = new MediaStream([videoTrack.getMediaStreamTrack()])
-    localStreamRef.current = localStream
-    setLocalStream(localStream)
+    if (videoTrack) {
+      const localStream = new MediaStream([videoTrack.getMediaStreamTrack()])
+      localStreamRef.current = localStream
+      setLocalStream(localStream)
+    } else {
+      localStreamRef.current = null
+      setLocalStream(null)
+    }
 
     const presenceUnsub = onSnapshot(collection(db, 'sessions', sid, 'presence'), (snap) => {
       snap.docChanges().forEach((change) => {
@@ -954,24 +1018,59 @@ export default function Session() {
     agoraToFirebaseRef.current = {}
   }
 
-  function toggleMic() {
+  async function toggleMic() {
+    const client = agoraClientRef.current
+    const sid = sessionIdRef.current
+    const uid = myUidRef.current
+
+    if (!localAudioTrackRef.current) {
+      if (!client) return
+      try {
+        const newTrack = await AgoraRTC.createMicrophoneAudioTrack()
+        localAudioTrackRef.current = newTrack
+        await client.publish(newTrack).catch(() => {})
+        setMicOn(true)
+        if (sid && uid) setDoc(doc(db, 'sessions', sid, 'presence', uid), { micOn: true }, { merge: true }).catch(() => {})
+      } catch (err) {
+        console.warn('[Microphone] creation failed:', err)
+        showAlert('Microphone Access', 'Could not access your microphone. Please check permissions.')
+      }
+      return
+    }
+
     const track = localAudioTrackRef.current
-    if (!track) return
     const newMicOn = !micOn
     track.setEnabled(newMicOn)
     setMicOn(newMicOn)
-    const sid = sessionIdRef.current
-    const uid = myUidRef.current
     if (sid && uid) setDoc(doc(db, 'sessions', sid, 'presence', uid), { micOn: newMicOn }, { merge: true }).catch(() => {})
   }
 
   async function toggleCamera() {
     const client = agoraClientRef.current
-    const track = localVideoTrackRef.current
-    if (!client || !track) return
-    const newCameraOn = !cameraOn
     const sid = sessionIdRef.current
     const uid = myUidRef.current
+    if (!client) return
+
+    if (!localVideoTrackRef.current) {
+      // User started session without camera; attempt to create and publish one
+      try {
+        const newTrack = await AgoraRTC.createCameraVideoTrack(CAMERA_TRACK_CONFIG)
+        localVideoTrackRef.current = newTrack
+        await client.publish(newTrack).catch(() => {})
+        const freshStream = new MediaStream([newTrack.getMediaStreamTrack()])
+        localStreamRef.current = freshStream
+        setLocalStream(freshStream)
+        setCameraOn(true)
+        if (sid && uid) setDoc(doc(db, 'sessions', sid, 'presence', uid), { cameraOn: true }, { merge: true }).catch(() => {})
+      } catch (err) {
+        console.warn('[Camera] start failed:', err)
+        showAlert('Camera Access', 'Could not access your camera. Please check camera permissions.')
+      }
+      return
+    }
+
+    const track = localVideoTrackRef.current
+    const newCameraOn = !cameraOn
 
     if (!newCameraOn) {
       track.setEnabled(false)
@@ -983,7 +1082,7 @@ export default function Session() {
       await client.unpublish(track).catch(() => {})
       track.close()
       try {
-        const newTrack = await AgoraRTC.createCameraVideoTrack()
+        const newTrack = await AgoraRTC.createCameraVideoTrack(CAMERA_TRACK_CONFIG)
         localVideoTrackRef.current = newTrack
         await client.publish(newTrack).catch(() => {})
         const freshStream = new MediaStream([newTrack.getMediaStreamTrack()])
@@ -992,6 +1091,7 @@ export default function Session() {
         setCameraOn(true)
       } catch (err) {
         console.warn('[Camera] restart failed:', err)
+        showAlert('Camera Access', 'Could not re-enable your camera. It might be in use by another app.')
         setCameraOn(false)
       }
     }
@@ -1495,6 +1595,18 @@ export default function Session() {
           <span className="font-mono bg-white/[0.04] border border-white/[0.06] px-2 py-0.5 rounded-md text-white/20 text-[10px]">
             {sessionInfo.id}
           </span>
+
+          <div className="w-px h-4 bg-white/10" />
+
+          {/* Minimize tab / window button */}
+          <button
+            onClick={() => navigate('/dashboard')}
+            title="Minimize to Dashboard"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-white/60 hover:text-white transition text-xs font-medium"
+          >
+            <Minus className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline text-[11px]">Minimize</span>
+          </button>
         </div>
       </header>
 
@@ -1504,6 +1616,34 @@ export default function Session() {
           <WifiOff size={14} className="text-amber-400 flex-shrink-0" />
           <span className="text-xs font-bold text-amber-400">You're offline — video and chat are paused.</span>
           <span className="text-xs text-amber-400/60 ml-1">Reconnecting automatically…</span>
+        </div>
+      )}
+
+      {/* ── Audio Autoplay Blocked Banner ── */}
+      {audioAutoplayBlocked && (
+        <div className="flex-shrink-0 bg-blue-500/20 border-b border-blue-500/30 px-4 py-2.5 flex items-center justify-between gap-3 z-50">
+          <div className="flex items-center gap-2 text-xs font-semibold text-blue-200">
+            <Volume2 size={16} className="text-blue-400 flex-shrink-0" />
+            <span>Audio was paused by your browser's autoplay policy.</span>
+          </div>
+          <button
+            onClick={() => {
+              // Unblock audio using Agora's API and user gesture
+              try {
+                participants.forEach(p => {
+                  const cl = agoraClientRef.current
+                  const u = cl?.remoteUsers?.find(ru => agoraToFirebaseRef.current[ru.uid] === p.uid || String(ru.uid) === p.uid)
+                  if (u?.audioTrack) u.audioTrack.play()
+                })
+              } catch (e) {
+                console.warn('Audio resume error:', e)
+              }
+              setAudioAutoplayBlocked(false)
+            }}
+            className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
+          >
+            <Volume2 size={13} /> Unmute Audio
+          </button>
         </div>
       )}
 
@@ -1678,18 +1818,22 @@ export default function Session() {
                 {/* ── Grid layout ── */}
                 {!tileCompact && !pinnedUid && layout === 'grid' && (
                   participants.length === 0 ? (
-                    // Solo — fill the entire stage with no padding or aspect-ratio constraint
-                    <VideoTile
-                      stream={screenSharing ? screenStream : localStream}
-                      name={screenSharing ? 'Your Screen' : myName}
-                      isLocal cameraOn={screenSharing || cameraOn}
-                      localMicOn={micOn}
-                      isPinned={pinnedUid === myUid}
-                      onPin={() => setPinnedUid(v => v === myUid ? null : myUid)}
-                      mirror={mirrorLocal && !screenSharing}
-                      onMirror={!screenSharing ? () => setMirrorLocal(v => !v) : undefined}
-                      isSpotlight coverFill
-                    />
+                    // Solo — centered, natural aspect-ratio view without zooming
+                    <div className="w-full h-full p-2 sm:p-6 flex items-center justify-center">
+                      <div className="w-full h-full max-w-4xl max-h-[82vh] aspect-video flex items-center justify-center">
+                        <VideoTile
+                          stream={screenSharing ? screenStream : localStream}
+                          name={screenSharing ? 'Your Screen' : myName}
+                          isLocal cameraOn={screenSharing || cameraOn}
+                          localMicOn={micOn}
+                          isPinned={pinnedUid === myUid}
+                          onPin={() => setPinnedUid(v => v === myUid ? null : myUid)}
+                          mirror={mirrorLocal && !screenSharing}
+                          onMirror={!screenSharing ? () => setMirrorLocal(v => !v) : undefined}
+                          coverFill={false}
+                        />
+                      </div>
+                    </div>
                   ) : (
                     <div className={`w-full h-full p-4 sm:p-6 grid gap-4 sm:gap-5 content-center ${tileCols}`}>
                       <VideoTile
@@ -1819,43 +1963,51 @@ export default function Session() {
 
           {/* Chat Sidebar Overlay */}
           {showChat && (
-            <div className="absolute right-4 top-4 bottom-4 w-80 bg-[#0d1520]/95 backdrop-blur-xl border border-white/[0.08] rounded-3xl shadow-2xl flex flex-col animate-in slide-in-from-right duration-300 z-40">
-              <div className="flex-shrink-0 p-4 border-b border-white/[0.06] flex items-center justify-between">
+            <div className="absolute right-2 sm:right-4 top-2 sm:top-4 bottom-2 sm:bottom-4 w-[calc(100%-1rem)] sm:w-80 max-w-sm bg-white/10 backdrop-blur-2xl border border-white/20 rounded-3xl shadow-[0_20px_50px_rgba(0,0,0,0.6)] flex flex-col animate-in slide-in-from-right duration-300 z-40 overflow-hidden ring-1 ring-white/10">
+              <div className="flex-shrink-0 p-4 border-b border-white/10 bg-white/[0.04] flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <MessageSquare size={16} className="text-[#2563eb]" />
-                  <span className="text-xs font-bold text-white/80 uppercase tracking-wider">Session Chat</span>
+                  <div className="p-1.5 rounded-xl bg-white/10 border border-white/15">
+                    <MessageSquare size={15} className="text-white" />
+                  </div>
+                  <div>
+                    <span className="text-xs font-bold text-white tracking-wide">Session Chat</span>
+                    <p className="text-[10px] text-white/40">Liquid live discussion</p>
+                  </div>
                 </div>
-                <button onClick={() => setShowChat(false)} className="p-1 hover:bg-white/5 rounded-lg text-white/40"><X size={16} /></button>
+                <button onClick={() => setShowChat(false)} className="p-1.5 hover:bg-white/10 rounded-xl text-white/50 hover:text-white transition"><X size={16} /></button>
               </div>
-              <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
                 {chatMessages.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-center opacity-30">
-                    <MessageSquare size={32} className="mb-2" />
-                    <p className="text-[10px] font-medium">No messages yet</p>
+                  <div className="h-full flex flex-col items-center justify-center text-center opacity-40">
+                    <div className="w-12 h-12 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center mb-2">
+                      <MessageSquare size={20} className="text-white/60" />
+                    </div>
+                    <p className="text-xs font-semibold text-white/70">No messages yet</p>
+                    <p className="text-[10px] text-white/40 mt-0.5">Send a message to your group</p>
                   </div>
                 ) : (
                   chatMessages.map((msg, i) => {
                     const isMe = msg.uid === myUidRef.current
                     return (
                       <div key={msg.id || i} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
-                        {!isMe && <span className="text-[10px] font-bold text-white/40 mb-1 ml-1">{msg.name}</span>}
-                        <div className={`px-4 py-2.5 rounded-2xl text-xs max-w-[85%] shadow-sm ${isMe ? 'bg-[#2563eb] text-white rounded-tr-none' : 'bg-white/5 text-white/90 rounded-tl-none border border-white/5'}`}>
+                        {!isMe && <span className="text-[10px] font-bold text-white/50 mb-1 ml-1">{msg.name}</span>}
+                        <div className={`px-4 py-2.5 rounded-2xl text-xs max-w-[85%] shadow-md leading-relaxed ${isMe ? 'bg-[#2563eb] text-white rounded-tr-none border border-blue-400/30' : 'bg-white/10 text-white rounded-tl-none border border-white/15 backdrop-blur-md'}`}>
                           {msg.text}
                         </div>
-                        <span className="text-[9px] text-white/20 mt-1 mx-1">{fmtChatTime(msg.ts)}</span>
+                        <span className="text-[9px] text-white/30 mt-1 mx-1">{fmtChatTime(msg.ts)}</span>
                       </div>
                     )
                   })
                 )}
                 <div ref={chatBottomRef} />
               </div>
-              <form onSubmit={sendChat} className="p-4 border-t border-white/[0.06]">
+              <form onSubmit={sendChat} className="p-3.5 border-t border-white/10 bg-white/[0.03]">
                 <div className="relative">
                   <input
                     value={chatInput}
                     onChange={e => setChatInput(e.target.value)}
                     placeholder="Send a message..."
-                    className="w-full bg-white/5 border border-white/10 rounded-2xl py-3 pl-4 pr-12 text-xs text-white placeholder-white/20 focus:outline-none focus:border-[#2563eb]/50 transition"
+                    className="w-full bg-black/40 border border-white/15 rounded-2xl py-3 pl-4 pr-12 text-xs text-white placeholder-white/30 focus:outline-none focus:border-white/30 focus:ring-1 focus:ring-white/20 transition shadow-inner"
                   />
                   <button type="submit" className="absolute right-2 top-2 p-1.5 bg-[#2563eb] hover:bg-[#1d4ed8] text-white rounded-xl shadow-lg transition active:scale-95">
                     <Send size={14} />
@@ -1867,13 +2019,18 @@ export default function Session() {
 
           {/* Participants Overlay */}
           {showParticipants && (
-            <div className="absolute right-4 top-4 bottom-4 w-72 bg-[#0d1520]/97 backdrop-blur-xl border border-white/[0.08] rounded-2xl shadow-2xl flex flex-col animate-in slide-in-from-right duration-300 z-40">
-              <div className="flex-shrink-0 px-4 py-3 border-b border-white/[0.07] flex items-center justify-between">
+            <div className="absolute right-2 sm:right-4 top-2 sm:top-4 bottom-2 sm:bottom-4 w-[calc(100%-1rem)] sm:w-80 max-w-sm bg-white/10 backdrop-blur-2xl border border-white/20 rounded-3xl shadow-[0_20px_50px_rgba(0,0,0,0.6)] flex flex-col animate-in slide-in-from-right duration-300 z-40 overflow-hidden ring-1 ring-white/10">
+              <div className="flex-shrink-0 px-4 py-3.5 border-b border-white/10 bg-white/[0.04] flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Users size={14} className="text-[#2563eb]" />
-                  <span className="text-xs font-bold text-white/80">People ({participants.length + 1})</span>
+                  <div className="p-1.5 rounded-xl bg-white/10 border border-white/15">
+                    <Users size={14} className="text-white" />
+                  </div>
+                  <div>
+                    <span className="text-xs font-bold text-white tracking-wide">People ({participants.length + 1})</span>
+                    <p className="text-[10px] text-white/40">Active participants</p>
+                  </div>
                 </div>
-                <button onClick={() => setShowParticipants(false)} className="p-1.5 hover:bg-white/8 rounded-lg text-white/40 hover:text-white/70 transition"><X size={14} /></button>
+                <button onClick={() => setShowParticipants(false)} className="p-1.5 hover:bg-white/10 rounded-xl text-white/50 hover:text-white transition"><X size={15} /></button>
               </div>
               <div className="flex-1 overflow-y-auto py-2 px-2 space-y-0.5">
 
@@ -1956,23 +2113,23 @@ export default function Session() {
 
               {/* Invite Button Section */}
               {((isHost || sessionStorage.getItem('dev_user')) && joined) && (
-                <div className="p-4 border-t border-white/[0.06]">
+                <div className="p-3.5 border-t border-white/10 bg-white/[0.03]">
                   <button
                     onClick={() => setShowInvite(!showInvite)}
-                    className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-white/5 border border-white/10 hover:bg-white/[0.08] transition text-xs font-bold text-white/60"
+                    className="w-full flex items-center justify-center gap-2 py-2.5 rounded-2xl bg-white/10 border border-white/15 hover:bg-white/15 transition text-xs font-bold text-white shadow-sm"
                   >
                     <UserPlus size={14} /> Invite Someone
                   </button>
 
                   {showInvite && (
-                    <div className="mt-4 p-4 rounded-2xl bg-white/5 border border-white/10 animate-in zoom-in-95 duration-200">
-                      <p className="text-[10px] font-bold text-white/30 uppercase tracking-widest mb-3 text-center">Enter Student ID</p>
+                    <div className="mt-3 p-3.5 rounded-2xl bg-white/10 border border-white/15 backdrop-blur-md animate-in zoom-in-95 duration-200">
+                      <p className="text-[10px] font-bold text-white/50 uppercase tracking-widest mb-2.5 text-center">Enter Student ID</p>
                       <form onSubmit={handleInvite} className="space-y-2">
                         <input
                           value={inviteInput}
                           onChange={e => setInviteInput(e.target.value)}
                           placeholder="21-00123"
-                          className="w-full text-center bg-black/40 border border-white/10 rounded-xl py-2.5 text-xs text-white placeholder-white/10 focus:outline-none focus:border-[#2563eb]/50 transition"
+                          className="w-full text-center bg-black/40 border border-white/15 rounded-xl py-2.5 text-xs text-white placeholder-white/30 focus:outline-none focus:border-white/30 transition"
                         />
                         {inviteStatus && (
                           <p className={`text-[10px] text-center font-medium ${inviteStatus.type === 'success' ? 'text-green-400' : 'text-red-400'}`}>
@@ -1981,7 +2138,7 @@ export default function Session() {
                         )}
                         <button
                           disabled={inviteLoading || !inviteInput.trim()}
-                          className="w-full py-2.5 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-bold shadow-lg shadow-blue-500/20 transition active:scale-[0.98]"
+                          className="w-full py-2.5 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-bold shadow-lg shadow-blue-500/20 transition active:scale-[0.98] disabled:opacity-50"
                         >
                           {inviteLoading ? 'Sending...' : 'Send Invitation'}
                         </button>

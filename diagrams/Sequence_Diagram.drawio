@@ -1,0 +1,314 @@
+<mxfile host="app.diagrams.net">
+  <diagram name="LCspace Entire System Sequence Diagram" id="lcspace_entire_system_seq">
+    <mxGraphModel dx="1600" dy="1400" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1350" pageHeight="3100" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+
+        <!-- ==================== PARTICIPANTS (HEADERS) ==================== -->
+        <!-- 1. Student Actor (x=100) -->
+        <mxCell id="p_student" value="Student&#xa;(User)" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;fontStyle=1;fontSize=14;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="82" y="25" width="36" height="65" as="geometry"/>
+        </mxCell>
+
+        <!-- 2. Admin / Staff Actor (x=320) -->
+        <mxCell id="p_admin" value="Admin / Staff&#xa;(Manager)" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;fontStyle=1;fontSize=14;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="302" y="25" width="36" height="65" as="geometry"/>
+        </mxCell>
+
+        <!-- 3. LCspace App Client (x=540) -->
+        <mxCell id="p_app" value="LCspace App&#xa;(Web / Mobile Frontend)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="450" y="35" width="180" height="50" as="geometry"/>
+        </mxCell>
+
+        <!-- 4. Firebase Auth (x=760) -->
+        <mxCell id="p_auth" value="Firebase Auth&#xa;(Authentication Service)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="675" y="35" width="170" height="50" as="geometry"/>
+        </mxCell>
+
+        <!-- 5. Cloud Firestore (x=980) -->
+        <mxCell id="p_db" value="Cloud Firestore&#xa;(Database &amp; Real-time Sync)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="890" y="35" width="180" height="50" as="geometry"/>
+        </mxCell>
+
+        <!-- 6. Agora RTC Cloud (x=1200) -->
+        <mxCell id="p_agora" value="Agora RTC Cloud&#xa;(Audio/Video/Screen SFU)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="1110" y="35" width="180" height="50" as="geometry"/>
+        </mxCell>
+
+        <!-- ==================== LIFELINES ==================== -->
+        <mxCell id="ll_student" value="" style="endArrow=none;dashed=1;html=1;dashPattern=4 4;strokeColor=#999999;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="100" y="115" as="sourcePoint"/><mxPoint x="100" y="3000" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="ll_admin" value="" style="endArrow=none;dashed=1;html=1;dashPattern=4 4;strokeColor=#999999;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="320" y="115" as="sourcePoint"/><mxPoint x="320" y="3000" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="ll_app" value="" style="endArrow=none;dashed=1;html=1;dashPattern=4 4;strokeColor=#999999;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="540" y="90" as="sourcePoint"/><mxPoint x="540" y="3000" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="ll_auth" value="" style="endArrow=none;dashed=1;html=1;dashPattern=4 4;strokeColor=#999999;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="760" y="90" as="sourcePoint"/><mxPoint x="760" y="3000" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="ll_db" value="" style="endArrow=none;dashed=1;html=1;dashPattern=4 4;strokeColor=#999999;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="980" y="90" as="sourcePoint"/><mxPoint x="980" y="3000" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="ll_agora" value="" style="endArrow=none;dashed=1;html=1;dashPattern=4 4;strokeColor=#999999;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="1200" y="90" as="sourcePoint"/><mxPoint x="1200" y="3000" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <!-- ==================== MODULE 1: AUTHENTICATION & PROFILE ==================== -->
+        <mxCell id="box_mod1" value="Module 1: User Authentication &amp; Profile Loading" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8f9fa;dashed=1;dashPattern=6 6;verticalAlign=top;align=left;spacingLeft=10;fontSize=13;fontStyle=1;strokeColor=#6c8ebf;arcSize=3;" vertex="1" parent="1">
+          <mxGeometry x="50" y="120" width="980" height="260" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="m_1" value="1: Enter credentials (email &amp; password)" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="100" y="155" as="sourcePoint"/><mxPoint x="540" y="155" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_2" value="2: Authenticate user (signInWithEmailAndPassword)" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="540" y="195" as="sourcePoint"/><mxPoint x="760" y="195" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_3" value="3: Auth token &amp; UID returned" style="html=1;verticalAlign=bottom;endArrow=open;endFill=0;dashed=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="760" y="235" as="sourcePoint"/><mxPoint x="540" y="235" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_4" value="4: Fetch user document &amp; profile (/users/{uid})" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="540" y="275" as="sourcePoint"/><mxPoint x="980" y="275" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_5" value="5: Return profile data (name, role, student_id, strike_count)" style="html=1;verticalAlign=bottom;endArrow=open;endFill=0;dashed=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="980" y="315" as="sourcePoint"/><mxPoint x="540" y="315" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_6" value="6: Display Dashboard with active session" style="html=1;verticalAlign=bottom;endArrow=open;endFill=0;dashed=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="540" y="355" as="sourcePoint"/><mxPoint x="100" y="355" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <!-- ==================== MODULE 2: DASHBOARD & ANNOUNCEMENTS ==================== -->
+        <mxCell id="box_mod2" value="Module 2: Dashboard Announcements &amp; Facility Exploration" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8f9fa;dashed=1;dashPattern=6 6;verticalAlign=top;align=left;spacingLeft=10;fontSize=13;fontStyle=1;strokeColor=#d6b656;arcSize=3;" vertex="1" parent="1">
+          <mxGeometry x="50" y="400" width="980" height="200" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="m_7" value="7: Real-time listener on announcements &amp; facilities (/announcements, /facilities)" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="540" y="435" as="sourcePoint"/><mxPoint x="980" y="435" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_8" value="8: Stream announcements, available rooms &amp; slot status" style="html=1;verticalAlign=bottom;endArrow=open;endFill=0;dashed=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="980" y="475" as="sourcePoint"/><mxPoint x="540" y="475" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_9" value="9: Admin posts new announcement (/announcements)" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="320" y="515" as="sourcePoint"/><mxPoint x="980" y="515" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_10" value="10: Real-time broadcast notification displayed on Student Dashboard" style="html=1;verticalAlign=bottom;endArrow=open;endFill=0;dashed=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="540" y="560" as="sourcePoint"/><mxPoint x="100" y="560" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <!-- ==================== MODULE 3: ROOM RESERVATION WORKFLOW ==================== -->
+        <mxCell id="box_mod3" value="Module 3: Room Reservation &amp; Receipt Generation" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8f9fa;dashed=1;dashPattern=6 6;verticalAlign=top;align=left;spacingLeft=10;fontSize=13;fontStyle=1;strokeColor=#6c8ebf;arcSize=3;" vertex="1" parent="1">
+          <mxGeometry x="50" y="620" width="980" height="280" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="m_11" value="11: Select Room, Date (Mon-Fri), Time Slot, Group Size &amp; Purpose" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="100" y="655" as="sourcePoint"/><mxPoint x="540" y="655" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_12" value="12: Client validation (past date check, slot collision, text sanitize, rate limit)" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="540" y="695" as="sourcePoint"/>
+            <mxPoint x="540" y="730" as="targetPoint"/>
+            <Array as="points"><mxPoint x="630" y="695"/><mxPoint x="630" y="730"/></Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_13" value="13: Submit reservation (/bookings with status = 'Pending')" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="540" y="760" as="sourcePoint"/><mxPoint x="980" y="760" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_14" value="14: Booking record created &amp; ID generated" style="html=1;verticalAlign=bottom;endArrow=open;endFill=0;dashed=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="980" y="800" as="sourcePoint"/><mxPoint x="540" y="800" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_15" value="15: Render interactive Booking Receipt Modal (PNG download available)" style="html=1;verticalAlign=bottom;endArrow=open;endFill=0;dashed=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="540" y="845" as="sourcePoint"/><mxPoint x="100" y="845" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <!-- ==================== MODULE 4: ADMIN APPROVAL & CHECK-IN ==================== -->
+        <mxCell id="box_mod4" value="Module 4: Admin Queue Management, Approval &amp; Physical Check-In" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8f9fa;dashed=1;dashPattern=6 6;verticalAlign=top;align=left;spacingLeft=10;fontSize=13;fontStyle=1;strokeColor=#82b366;arcSize=3;" vertex="1" parent="1">
+          <mxGeometry x="50" y="920" width="980" height="300" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="m_16" value="16: Real-time listener on all reservations (Admin Command Center)" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="320" y="955" as="sourcePoint"/><mxPoint x="980" y="955" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_17" value="17: Live stream of pending &amp; active bookings" style="html=1;verticalAlign=bottom;endArrow=open;endFill=0;dashed=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="980" y="995" as="sourcePoint"/><mxPoint x="320" y="995" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_18" value="18: Admin approves booking -> Update status = 'Confirmed'" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="320" y="1040" as="sourcePoint"/><mxPoint x="980" y="1040" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_19" value="19: Student arrives on site -> Admin verifies &amp; marks 'Checked-In'" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="320" y="1085" as="sourcePoint"/><mxPoint x="980" y="1085" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_20" value="20: Firestore triggers update to student app (Status = 'Checked-In')" style="html=1;verticalAlign=bottom;endArrow=open;endFill=0;dashed=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="980" y="1130" as="sourcePoint"/><mxPoint x="540" y="1130" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_21" value="21: Unlock Cyberspace Access button on Student Bookings screen" style="html=1;verticalAlign=bottom;endArrow=open;endFill=0;dashed=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="540" y="1175" as="sourcePoint"/><mxPoint x="100" y="1175" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <!-- ==================== MODULE 5: CYBERSPACE VIRTUAL COLLABORATION ==================== -->
+        <mxCell id="box_mod5" value="Module 5: Cyberspace Virtual Collaboration Session (Specific Subsystem Breakdown)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fdf7ff;dashed=1;dashPattern=6 6;verticalAlign=top;align=left;spacingLeft=10;fontSize=13;fontStyle=1;strokeColor=#9673a6;arcSize=3;" vertex="1" parent="1">
+          <mxGeometry x="50" y="1240" width="1210" height="850" as="geometry"/>
+        </mxCell>
+
+        <!-- Session entry & presence -->
+        <mxCell id="m_22" value="22: Launch Cyberspace Session with bookingId" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="100" y="1275" as="sourcePoint"/><mxPoint x="540" y="1275" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_23" value="23: Validate checked-in status &amp; set presence (/sessions/{sid}/presence/{uid})" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="540" y="1315" as="sourcePoint"/><mxPoint x="980" y="1315" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_24" value="24: Presence registered &amp; room participants synchronized" style="html=1;verticalAlign=bottom;endArrow=open;endFill=0;dashed=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="980" y="1355" as="sourcePoint"/><mxPoint x="540" y="1355" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <!-- Sub-feature 5A: Audio/Video via Agora RTC -->
+        <mxCell id="box_sub_video" value="[Agora RTC Cloud Subsystem: Audio, Video &amp; Screen Sharing]" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8f0fc;strokeColor=#9673a6;dashed=1;align=left;verticalAlign=top;spacingLeft=8;fontSize=11;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="470" y="1390" width="770" height="210" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="m_25" value="25: Build Agora Token (buildAgoraToken(bookingId, uid))" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="540" y="1420" as="sourcePoint"/>
+            <mxPoint x="540" y="1455" as="targetPoint"/>
+            <Array as="points"><mxPoint x="630" y="1420"/><mxPoint x="630" y="1455"/></Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_26" value="26: Join RTC channel (agoraClient.join) &amp; publish local mic / camera tracks" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="540" y="1485" as="sourcePoint"/><mxPoint x="1200" y="1485" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_27" value="27: Agora SFU establishes media streams &amp; distributes audio/video/screen tracks" style="html=1;verticalAlign=bottom;endArrow=open;endFill=0;dashed=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="1200" y="1525" as="sourcePoint"/><mxPoint x="540" y="1525" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_28" value="28: Student toggles screen sharing -> Publish screen video track" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="100" y="1565" as="sourcePoint"/><mxPoint x="1200" y="1565" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <!-- Sub-feature 5B: Shared Whiteboard via Firestore -->
+        <mxCell id="box_sub_wb" value="[Cloud Firestore Subsystem: Real-time Shared Whiteboard]" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fffdf0;strokeColor=#d6b656;dashed=1;align=left;verticalAlign=top;spacingLeft=8;fontSize=11;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="470" y="1620" width="550" height="150" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="m_29" value="29: Draw stroke, shape or text on canvas" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="100" y="1650" as="sourcePoint"/><mxPoint x="540" y="1650" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_30" value="30: Write stroke coordinates to /sessions/{sid}/whiteboard" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="540" y="1690" as="sourcePoint"/><mxPoint x="980" y="1690" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_31" value="31: onSnapshot listener syncs drawing data to all connected attendees" style="html=1;verticalAlign=bottom;endArrow=open;endFill=0;dashed=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="980" y="1730" as="sourcePoint"/><mxPoint x="540" y="1730" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <!-- Sub-feature 5C: Live Chat via Firestore -->
+        <mxCell id="box_sub_chat" value="[Cloud Firestore Subsystem: In-Session Live Chat &amp; Invites]" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f0fff4;strokeColor=#82b366;dashed=1;align=left;verticalAlign=top;spacingLeft=8;fontSize=11;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="470" y="1790" width="550" height="150" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="m_32" value="32: Send in-session chat message" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="100" y="1820" as="sourcePoint"/><mxPoint x="540" y="1820" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_33" value="33: Add message doc to /sessions/{sid}/chat" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="540" y="1860" as="sourcePoint"/><mxPoint x="980" y="1860" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_34" value="34: onSnapshot listener delivers chat in real-time with badge count" style="html=1;verticalAlign=bottom;endArrow=open;endFill=0;dashed=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="980" y="1900" as="sourcePoint"/><mxPoint x="540" y="1900" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <!-- Whiteboard Access Control -->
+        <mxCell id="m_35" value="35: Peer requests draw permission -> Write to /sessions/{sid}/wb_access" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="540" y="1960" as="sourcePoint"/><mxPoint x="980" y="1960" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_36" value="36: Host approves request -> Firestore grants drawing access to peer" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="100" y="2020" as="sourcePoint"/><mxPoint x="980" y="2020" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <!-- ==================== MODULE 6: SUPPORT, MAIL & STRIKE APPEALS ==================== -->
+        <mxCell id="box_mod6" value="Module 6: Student Support, Contact Mail &amp; Strike Appeals" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8f9fa;dashed=1;dashPattern=6 6;verticalAlign=top;align=left;spacingLeft=10;fontSize=13;fontStyle=1;strokeColor=#6c8ebf;arcSize=3;" vertex="1" parent="1">
+          <mxGeometry x="50" y="2110" width="980" height="340" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="m_37" value="37: Submit Help Ticket or Strike Reset Appeal (/help_tickets, /appeals)" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="100" y="2145" as="sourcePoint"/><mxPoint x="980" y="2145" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_38" value="38: Send direct message to admin desk (/admin_messages)" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="100" y="2195" as="sourcePoint"/><mxPoint x="980" y="2195" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_39" value="39: Admin reviews appeal and help tickets queue" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="320" y="2245" as="sourcePoint"/><mxPoint x="980" y="2245" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_40" value="40: Admin approves appeal -> Update status = 'approved' &amp; reset user strike count" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="320" y="2295" as="sourcePoint"/><mxPoint x="980" y="2295" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_41" value="41: Admin replies via message -> Save response (/admin_messages)" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="320" y="2345" as="sourcePoint"/><mxPoint x="980" y="2345" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_42" value="42: Real-time update delivers resolution to student inbox &amp; resets strike badge" style="html=1;verticalAlign=bottom;endArrow=open;endFill=0;dashed=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="980" y="2395" as="sourcePoint"/><mxPoint x="100" y="2395" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <!-- ==================== MODULE 7: SESSION TEARDOWN & COMPLETION ==================== -->
+        <mxCell id="box_mod7" value="Module 7: Session Teardown &amp; Automatic Status Finalization" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff5f5;dashed=1;dashPattern=6 6;verticalAlign=top;align=left;spacingLeft=10;fontSize=13;fontStyle=1;strokeColor=#b85450;arcSize=3;" vertex="1" parent="1">
+          <mxGeometry x="50" y="2470" width="1210" height="280" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="m_43" value="43: Slot time expires OR Student clicks 'End Session'" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="100" y="2505" as="sourcePoint"/><mxPoint x="540" y="2505" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_44" value="44: Leave Agora channel &amp; unpublish audio/video tracks (agoraClient.leave())" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="540" y="2550" as="sourcePoint"/><mxPoint x="1200" y="2550" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_45" value="45: Media streams disconnected" style="html=1;verticalAlign=bottom;endArrow=open;endFill=0;dashed=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="1200" y="2590" as="sourcePoint"/><mxPoint x="540" y="2590" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_46" value="46: Update session state = 'ended' &amp; set booking status = 'Done'" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="540" y="2630" as="sourcePoint"/><mxPoint x="980" y="2630" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_47" value="47: Booking history finalized in Firestore" style="html=1;verticalAlign=bottom;endArrow=open;endFill=0;dashed=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="980" y="2670" as="sourcePoint"/><mxPoint x="540" y="2670" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <mxCell id="m_48" value="48: Redirect user back to Dashboard with completed summary" style="html=1;verticalAlign=bottom;endArrow=open;endFill=0;dashed=1;rounded=0;fontSize=12;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="540" y="2710" as="sourcePoint"/><mxPoint x="100" y="2710" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

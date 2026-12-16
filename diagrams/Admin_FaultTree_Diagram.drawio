@@ -1,0 +1,146 @@
+<mxfile host="app.diagrams.net" modified="2026-08-25T10:00:00.000Z" agent="draw.io" version="24.7.17">
+  <diagram name="Admin System FTA" id="admin-fta">
+    <mxGraphModel dx="1800" dy="1000" grid="0" gridSize="10" guides="1" tooltips="1" connect="0" arrows="0" fold="1" page="1" pageScale="1" pageWidth="2300" pageHeight="1500" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="ADMIN SYSTEM FAULT TREE ANALYSIS (FTA)&amp;#xa;LCspace Facility Reservation System" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=16;fontStyle=1;fontColor=#262367;" vertex="1" parent="1"><mxGeometry x="400" y="20" width="1200" height="50" as="geometry" /></mxCell>
+        <mxCell id="TE" value="ADMIN SYSTEM FAILURE" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FF0000;fontColor=#ffffff;strokeColor=#AE4132;fontSize=13;fontStyle=1;align=center;" vertex="1" parent="1"><mxGeometry x="850" y="90" width="220" height="60" as="geometry" /></mxCell>
+        <mxCell id="AIE1" value="A1: Admin Login Failure" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#6600CC;fontColor=#ffffff;strokeColor=#440088;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="20" y="230" width="160" height="50" as="geometry" /></mxCell>
+        <mxCell id="aete1" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="TE" target="AIE1" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="AIE2" value="A2: Command Center Failure" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#6600CC;fontColor=#ffffff;strokeColor=#440088;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="200" y="230" width="160" height="50" as="geometry" /></mxCell>
+        <mxCell id="aete2" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="TE" target="AIE2" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="AIE3" value="A3: Pending Approvals Failure" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#6600CC;fontColor=#ffffff;strokeColor=#440088;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="380" y="230" width="160" height="50" as="geometry" /></mxCell>
+        <mxCell id="aete3" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="TE" target="AIE3" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="AIE4" value="A4: Appeals Management Failure" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#6600CC;fontColor=#ffffff;strokeColor=#440088;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="560" y="230" width="160" height="50" as="geometry" /></mxCell>
+        <mxCell id="aete4" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="TE" target="AIE4" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="AIE5" value="A5: Student Registry Failure" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#6600CC;fontColor=#ffffff;strokeColor=#440088;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="740" y="230" width="160" height="50" as="geometry" /></mxCell>
+        <mxCell id="aete5" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="TE" target="AIE5" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="AIE6" value="A6: Analytics Dashboard Failure" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#6600CC;fontColor=#ffffff;strokeColor=#440088;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="920" y="230" width="160" height="50" as="geometry" /></mxCell>
+        <mxCell id="aete6" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="TE" target="AIE6" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="AIE7" value="A7: Admin Mail Failure" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#6600CC;fontColor=#ffffff;strokeColor=#440088;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="1100" y="230" width="160" height="50" as="geometry" /></mxCell>
+        <mxCell id="aete7" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="TE" target="AIE7" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="AIE8" value="A8: Help Tickets Failure" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#6600CC;fontColor=#ffffff;strokeColor=#440088;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="1280" y="230" width="160" height="50" as="geometry" /></mxCell>
+        <mxCell id="aete8" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="TE" target="AIE8" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="AIE9" value="A9: Cyberspace Access Mgmt Failure" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#6600CC;fontColor=#ffffff;strokeColor=#440088;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="1460" y="230" width="160" height="50" as="geometry" /></mxCell>
+        <mxCell id="aete9" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="TE" target="AIE9" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="AIE10" value="A10: Announcements Failure" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#6600CC;fontColor=#ffffff;strokeColor=#440088;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="1640" y="230" width="160" height="50" as="geometry" /></mxCell>
+        <mxCell id="aete10" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="TE" target="AIE10" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="AIE11" value="A11: Rooms Management Failure" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#6600CC;fontColor=#ffffff;strokeColor=#440088;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="1820" y="230" width="160" height="50" as="geometry" /></mxCell>
+        <mxCell id="aete11" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="TE" target="AIE11" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="AIE12" value="A12: Account Settings Failure" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#6600CC;fontColor=#ffffff;strokeColor=#440088;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="2000" y="230" width="160" height="50" as="geometry" /></mxCell>
+        <mxCell id="aete12" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="TE" target="AIE12" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab1_1" value="Invalid admin credentials in sessionStorage" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="20" y="340" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab1_1" edge="1" source="AIE1" target="ab1_1" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab1_2" value="admin_token_hash mismatch (Firestore verification fails)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="20" y="400" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab1_2" edge="1" source="AIE1" target="ab1_2" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab1_3" value="sessionStorage cleared (tab/browser closed)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="20" y="460" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab1_3" edge="1" source="AIE1" target="ab1_3" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab1_4" value="Firestore admin user doc read denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="20" y="520" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab1_4" edge="1" source="AIE1" target="ab1_4" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab1_5" value="Firebase Auth network-request-failed" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="20" y="580" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab1_5" edge="1" source="AIE1" target="ab1_5" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab2_1" value="onSnapshot bookings listener fails (Firestore permission denied)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="200" y="340" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab2_1" edge="1" source="AIE2" target="ab2_1" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab2_2" value="Approve booking: updateDoc status write denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="200" y="400" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab2_2" edge="1" source="AIE2" target="ab2_2" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab2_3" value="Reject booking: updateDoc fails; cyberspace token not deleted" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="200" y="460" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab2_3" edge="1" source="AIE2" target="ab2_3" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab2_4" value="Check-in updateDoc fails (status Checked-In not set)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="200" y="520" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab2_4" edge="1" source="AIE2" target="ab2_4" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab2_5" value="No-show marking: updateDoc denied / strikes increment fails" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="200" y="580" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab2_5" edge="1" source="AIE2" target="ab2_5" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab2_6" value="Booking search/filter returns empty (query index missing)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="200" y="640" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab2_6" edge="1" source="AIE2" target="ab2_6" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab2_7" value="Auto token generation (sha256) fails on approval" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="200" y="700" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab2_7" edge="1" source="AIE2" target="ab2_7" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab3_1" value="Users collection onSnapshot read denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="380" y="340" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab3_1" edge="1" source="AIE3" target="ab3_1" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab3_2" value="Approve student: updateDoc status write denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="380" y="400" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab3_2" edge="1" source="AIE3" target="ab3_2" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab3_3" value="Reject student: updateDoc fails" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="380" y="460" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab3_3" edge="1" source="AIE3" target="ab3_3" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab3_4" value="Pending students list returns empty (wrong status filter)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="380" y="520" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab3_4" edge="1" source="AIE3" target="ab3_4" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab4_1" value="appeals collection onSnapshot read denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="560" y="340" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab4_1" edge="1" source="AIE4" target="ab4_1" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab4_2" value="Approve appeal: updateDoc fails / strikes reset write denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="560" y="400" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab4_2" edge="1" source="AIE4" target="ab4_2" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab4_3" value="Reject appeal: updateDoc fails" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="560" y="460" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab4_3" edge="1" source="AIE4" target="ab4_3" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab4_4" value="Appeals list empty (filter returns no results)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="560" y="520" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab4_4" edge="1" source="AIE4" target="ab4_4" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab5_1" value="users collection getDocs read denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="740" y="340" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab5_1" edge="1" source="AIE5" target="ab5_1" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab5_2" value="Suspend/activate: updateDoc status write denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="740" y="400" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab5_2" edge="1" source="AIE5" target="ab5_2" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab5_3" value="Delete student: deleteDoc write denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="740" y="460" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab5_3" edge="1" source="AIE5" target="ab5_3" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab5_4" value="Force password reset: updateDoc student_credentials denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="740" y="520" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab5_4" edge="1" source="AIE5" target="ab5_4" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab5_5" value="Student search/filter returns empty results" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="740" y="580" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab5_5" edge="1" source="AIE5" target="ab5_5" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab6_1" value="Bookings collection Firestore read denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="920" y="340" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab6_1" edge="1" source="AIE6" target="ab6_1" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab6_2" value="Date range filter returns no matching documents" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="920" y="400" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab6_2" edge="1" source="AIE6" target="ab6_2" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab6_3" value="computedTrendData calculation errors (data malformed)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="920" y="460" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab6_3" edge="1" source="AIE6" target="ab6_3" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab6_4" value="Cyberspace sessions aggregation query fails" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="920" y="520" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab6_4" edge="1" source="AIE6" target="ab6_4" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab7_1" value="admin_messages addDoc write denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1100" y="340" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab7_1" edge="1" source="AIE7" target="ab7_1" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab7_2" value="Message subject / content empty (validation fails)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1100" y="400" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab7_2" edge="1" source="AIE7" target="ab7_2" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab7_3" value="Recipient student not found in users query" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1100" y="460" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab7_3" edge="1" source="AIE7" target="ab7_3" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab7_4" value="onSnapshot listener for messages fails" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1100" y="520" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab7_4" edge="1" source="AIE7" target="ab7_4" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab7_5" value="deleteDoc on message write permission denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1100" y="580" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab7_5" edge="1" source="AIE7" target="ab7_5" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab7_6" value="Broadcast to all: recipient_id=all write denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1100" y="640" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab7_6" edge="1" source="AIE7" target="ab7_6" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab8_1" value="help_tickets onSnapshot read denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1280" y="340" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab8_1" edge="1" source="AIE8" target="ab8_1" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab8_2" value="Resolve ticket: updateDoc status write denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1280" y="400" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab8_2" edge="1" source="AIE8" target="ab8_2" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab8_3" value="Delete ticket: deleteDoc write denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1280" y="460" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab8_3" edge="1" source="AIE8" target="ab8_3" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab9_1" value="cyberspace_tokens onSnapshot read denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1460" y="340" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab9_1" edge="1" source="AIE9" target="ab9_1" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab9_2" value="Token regeneration: setDoc write to cyberspace_tokens denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1460" y="400" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab9_2" edge="1" source="AIE9" target="ab9_2" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab9_3" value="Booking status check getDoc fails during token load" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1460" y="460" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab9_3" edge="1" source="AIE9" target="ab9_3" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab9_4" value="Old token not cleaned up (deleteDoc fails)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1460" y="520" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab9_4" edge="1" source="AIE9" target="ab9_4" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab9_5" value="sha256 hash generation fails during regeneration" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1460" y="580" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab9_5" edge="1" source="AIE9" target="ab9_5" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab10_1" value="Announcements addDoc write denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1640" y="340" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab10_1" edge="1" source="AIE10" target="ab10_1" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab10_2" value="announcements onSnapshot listener fails" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1640" y="400" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab10_2" edge="1" source="AIE10" target="ab10_2" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab10_3" value="deleteDoc on announcement write denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1640" y="460" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab10_3" edge="1" source="AIE10" target="ab10_3" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab10_4" value="Announcement text empty (validation fail)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1640" y="520" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab10_4" edge="1" source="AIE10" target="ab10_4" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab11_1" value="rooms collection addDoc write denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1820" y="340" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab11_1" edge="1" source="AIE11" target="ab11_1" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab11_2" value="Room details updateDoc write denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1820" y="400" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab11_2" edge="1" source="AIE11" target="ab11_2" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab11_3" value="deleteDoc on room write denied" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1820" y="460" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab11_3" edge="1" source="AIE11" target="ab11_3" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab11_4" value="Duplicate room name validation fails" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="1820" y="520" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab11_4" edge="1" source="AIE11" target="ab11_4" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab12_1" value="sessionStorage admin_user write fails" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="2000" y="340" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab12_1" edge="1" source="AIE12" target="ab12_1" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ab12_2" value="Admin name/email form fields empty" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="1"><mxGeometry x="2000" y="400" width="145" height="46" as="geometry" /></mxCell>
+        <mxCell id="eab12_2" edge="1" source="AIE12" target="ab12_2" parent="1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="leg_te" value="Top-Level Event (System Failure)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FF0000;fontColor=#ffffff;strokeColor=#AE4132;fontSize=9;" vertex="1" parent="1"><mxGeometry x="20" y="820" width="175" height="28" as="geometry" /></mxCell>
+        <mxCell id="leg_ie" value="Intermediate Event (Sub-system Failure)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#6600CC;fontColor=#ffffff;strokeColor=#440088;fontSize=9;" vertex="1" parent="1"><mxGeometry x="205" y="820" width="190" height="28" as="geometry" /></mxCell>
+        <mxCell id="leg_be" value="Basic Event / Root Cause" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=9;" vertex="1" parent="1"><mxGeometry x="405" y="820" width="150" height="28" as="geometry" /></mxCell>
+        <mxCell id="leg_note" value="All gates are OR gates — any single basic event causes the parent failure" style="text;html=1;strokeColor=none;fillColor=none;align=left;fontSize=10;" vertex="1" parent="1"><mxGeometry x="565" y="820" width="380" height="28" as="geometry" /></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

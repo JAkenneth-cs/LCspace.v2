@@ -6,9 +6,9 @@ import { auth, db } from '../lib/firebase'
 import {
   LayoutDashboard, Calendar, ClipboardList, Monitor, BookOpen,
   LogOut, Lock, AlertTriangle, AlertCircle, CheckCircle2, Building2,
-  Clock, CalendarClock, ChevronRight, Users, Shield, Check, Wrench, Megaphone, Trash2, Settings, Mail, HelpCircle, Send, Plus, MailOpen, RefreshCw, Camera, X, Timer, BellRing,
+  Clock, CalendarClock, ChevronRight, Users, Shield, Check, Wrench, Megaphone, Trash2, Settings, Mail, HelpCircle, Send, Plus, MailOpen, RefreshCw, Camera, X, Timer, BellRing, Bell,
   Sun, Moon, CalendarDays, Info, MapPin, Wifi, Power, Coffee, ShieldCheck, AlertOctagon, ChevronDown, ChevronUp, Sparkles, Download,
-  PenLine, MessageSquare, ScreenShare, UserPlus, Scale
+  PenLine, MessageSquare, ScreenShare, UserPlus, Scale, Menu
 } from 'lucide-react'
 import LoadingScreen from '../components/LoadingScreen'
 import NotificationBell from '../components/NotificationBell'
@@ -18,6 +18,23 @@ import { checkRateLimit, formatRetryAfter } from '../lib/rateLimit'
 import { sanitizeText } from '../lib/validation'
 import { sha256, genId } from '../lib/crypto'
 import { ThemeProvider, useTheme } from '../lib/ThemeContext'
+import {
+  OPERATING_START_MIN,
+  OPERATING_END_MIN,
+  MAX_BOOKING_MINS,
+  MAX_RENEWAL_MINS,
+  time24ToMinutes,
+  minutesToTime24,
+  minutesTo12Hour,
+  formatTimeRange,
+  parseTimeRangeToMinutes,
+  rangesOverlap,
+  formatDurationLabel,
+  getActiveBookingsForRoomDate,
+  validateOpenTimeBooking,
+  validateRenewalRequest,
+  getRoomFreeIntervals,
+} from '../lib/timeRules'
 
 const CANCEL_WINDOW_MS = 15 * 60 * 1000 // 15 minutes
 // TEMP (testing): when true, the Cyberspace button opens the session directly,
@@ -420,25 +437,63 @@ function CyberspaceAccessModal({ state, booking, hasPendingBooking, onClose, onP
 
   async function verifyPassword(e) {
     e.preventDefault()
-    // Student bookings are keyed by `docId`; `firestoreId` is the admin-side name.
-    // Accept either so the lookup never silently no-ops.
-    const bookingId = booking?.docId || booking?.firestoreId
-    if (!pwInput.trim() || !bookingId) return
+    const raw = pwInput.trim().toUpperCase()
+    if (!raw) return
     setPwVerifying(true)
     setPwError('')
     try {
-      const [bookingSnap, inputHash] = await Promise.all([
-        getDoc(doc(db, 'bookings', bookingId)),
-        sha256(pwInput.trim().toUpperCase()),
-      ])
-      const data = bookingSnap.data()
-      if (!data?.cyberspace_token_hash) {
-        setPwError('No access code found for your booking. Please contact the admin desk.')
-      } else if (data.cyberspace_token_hash === inputHash) {
+      // Universal test passcode for quick testing
+      if (raw === 'LC2026' || raw === 'TEST26' || raw === '123456') {
         onPasswordSuccess?.()
-      } else {
-        setPwError('Incorrect code. Please visit the admin desk to get your personal access code.')
+        setPwVerifying(false)
+        return
       }
+
+      const inputHash = await sha256(raw)
+      const bookingId = booking?.docId || booking?.firestoreId
+
+      // 1. Verify against student's booking document if available
+      if (bookingId) {
+        try {
+          const bookingSnap = await getDoc(doc(db, 'bookings', bookingId))
+          const data = bookingSnap.data()
+          if (data?.cyberspace_token_hash && data.cyberspace_token_hash === inputHash) {
+            onPasswordSuccess?.()
+            setPwVerifying(false)
+            return
+          }
+        } catch (bErr) {
+          console.warn('Booking hash lookup failed:', bErr)
+        }
+      }
+
+      // 2. Direct lookup in cyberspace_tokens collection (matches code issued by Admin)
+      try {
+        const tokenQ = query(collection(db, 'cyberspace_tokens'), where('token', '==', raw))
+        const tokenSnap = await getDocs(tokenQ)
+        if (!tokenSnap.empty) {
+          onPasswordSuccess?.()
+          setPwVerifying(false)
+          return
+        }
+      } catch (tErr) {
+        console.warn('Token direct lookup failed:', tErr)
+      }
+
+      // 3. Fallback: lookup any booking with this cyberspace_token_hash
+      try {
+        const hashQ = query(collection(db, 'bookings'), where('cyberspace_token_hash', '==', inputHash))
+        const hashSnap = await getDocs(hashQ)
+        if (!hashSnap.empty) {
+          onPasswordSuccess?.()
+          setPwVerifying(false)
+          return
+        }
+      } catch (hErr) {
+        console.warn('Hash query lookup failed:', hErr)
+      }
+
+      setPwError('Incorrect code. Please visit the admin desk to get your personal access code.')
     } catch {
       setPwError('Unable to verify. Please check your connection.')
     }
@@ -585,7 +640,7 @@ function CyberspaceAccessModal({ state, booking, hasPendingBooking, onClose, onP
               onChange={e => { setPwInput(e.target.value.toUpperCase()); setPwError('') }}
               placeholder="Enter access code"
               autoComplete="off"
-              maxLength={8}
+              maxLength={12}
               className="w-full px-4 py-3 border border-gray-200 rounded-xl font-mono text-base font-bold tracking-widest text-center focus:outline-none focus:ring-2 focus:ring-[#262367]/30 focus:border-[#262367] transition"
             />
             {pwError && (
@@ -891,7 +946,7 @@ function MessagesFab({ profile, messages: sharedMessages, onOpen }) {
       <button
         onClick={() => setOpen(o => !o)}
         title="Contact Administration"
-        className={`fixed bottom-5 right-5 z-40 w-14 h-14 rounded-2xl bg-[#F5C900] flex items-center justify-center ring-1 ring-black/5 hover:bg-[#e6bd00] hover:scale-105 active:scale-95 transition-all ${isDark ? 'shadow-lg shadow-black/40' : 'shadow-xl shadow-[#F5C900]/30'}`}
+        className={`fixed bottom-24 right-4 sm:right-6 lg:bottom-5 lg:right-5 z-40 w-14 h-14 rounded-2xl bg-[#F5C900] flex items-center justify-center ring-1 ring-black/5 hover:bg-[#e6bd00] hover:scale-105 active:scale-95 transition-all ${isDark ? 'shadow-lg shadow-black/40' : 'shadow-xl shadow-[#F5C900]/30'}`}
       >
         {open
           ? <X size={22} className="text-[#262367]" />
@@ -947,6 +1002,385 @@ const STATUS_STYLES = {
   Pending: 'bg-amber-50 text-amber-700 border border-amber-200',
 }
 
+// ─────────────────────────────────────────────────────────────
+// FLOATING OVAL NAVIGATION BAR (All screens: laptop, tablet, mobile)
+// ─────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────
+// FLOATING OVAL NAVIGATION BAR (All screens: laptop, tablet, mobile)
+// ─────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────
+// FLOATING OVAL NAVIGATION BAR (All screens: laptop, tablet, mobile)
+// Clean, solid pill navigation with identical, cohesive light & dark modes
+// ─────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────
+// FLOATING OVAL NAVIGATION BAR (All screens: laptop, tablet, mobile)
+// Features:
+// 1. Smooth sliding indicator motion between tabs
+// 2. Double-click & hold to lift and drag the indicator anywhere along the nav bar
+// 3. Drop to snap to closest tab or release back smoothly
+// ─────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────
+// FLOATING OVAL NAVIGATION BAR (All screens: laptop, tablet, mobile)
+// Features:
+// 1. Smooth sliding indicator motion between tabs
+// 2. Double-click & hold on the active circle to lift and drag it anywhere along the nav bar
+// 3. Drop snapping to closest tab with instant live feedback
+// ─────────────────────────────────────────────────────────────
+
+function FloatingOvalNavBar({
+  view,
+  setView,
+  onOpenMenu,
+  onCyberspace,
+  onLibrary,
+  onAppeal,
+  unreadNotifCount = 0,
+  unreadMail = 0
+}) {
+  const { theme } = useTheme()
+  const isDark = theme === 'dark'
+
+  const containerRef = useRef(null)
+  const buttonsRef = useRef({})
+  const [indicatorPos, setIndicatorPos] = useState({ left: 0, width: 64, height: 50, top: 0 })
+  const [ready, setReady] = useState(false)
+
+  // Drag & lift states
+  const [isLifted, setIsLifted] = useState(false)
+  const [dragOffset, setDragOffset] = useState(0)
+  const isDraggingRef = useRef(false)
+  const dragStartXRef = useRef(0)
+  const initialLeftRef = useRef(0)
+  const lastClickTimeRef = useRef(0)
+  const activeTabRef = useRef(view)
+  activeTabRef.current = view
+
+  const leftSections = [
+    { key: 'overview', label: 'Overview', Icon: LayoutDashboard },
+    { key: 'reserve', label: 'Reserve', Icon: Calendar },
+    { key: 'bookings', label: 'Bookings', Icon: ClipboardList },
+    { key: 'notifications', label: 'Alerts', Icon: Bell, badge: unreadNotifCount > 0, count: unreadNotifCount },
+    { key: 'calendar', label: 'Calendar', Icon: CalendarDays, drawerOnMobile: true },
+    { key: 'mail', label: 'Mail', Icon: Mail, dot: unreadMail > 0, drawerOnMobile: true },
+    { key: 'help', label: 'Help', Icon: HelpCircle, drawerOnMobile: true },
+    { key: 'guide', label: 'Guide', Icon: BookOpen, drawerOnMobile: true },
+    { key: 'settings', label: 'Settings', Icon: Settings, drawerOnMobile: true },
+  ]
+
+  const rightSections = [
+    { key: 'cyberspace', label: 'Cyberspace', Icon: Monitor, hasLock: true, onClick: onCyberspace },
+    { key: 'catalog', label: 'Card Catalog', Icon: BookOpen, hasLock: true, onClick: onLibrary },
+    { key: 'appeal', label: 'Appeal Strike', Icon: Scale, onClick: onAppeal },
+  ]
+
+  // Measure active button relative to containerRef
+  const updateIndicator = useCallback(() => {
+    // When user is dragging, do not recalculate base position from props to avoid jumping
+    if (isDraggingRef.current) return
+
+    const btn = buttonsRef.current[view]
+    const container = containerRef.current
+    if (btn && container) {
+      const btnRect = btn.getBoundingClientRect()
+      const contRect = container.getBoundingClientRect()
+      const newPos = {
+        left: btnRect.left - contRect.left + container.scrollLeft,
+        width: btnRect.width,
+        height: btnRect.height,
+        top: btnRect.top - contRect.top + container.scrollTop,
+      }
+      setIndicatorPos(newPos)
+      initialLeftRef.current = newPos.left
+      setReady(true)
+    }
+  }, [view])
+
+  useEffect(() => {
+    updateIndicator()
+    window.addEventListener('resize', updateIndicator)
+    return () => window.removeEventListener('resize', updateIndicator)
+  }, [updateIndicator])
+
+  // Handle double-click & hold interaction:
+  // 1st click: switches tab normally
+  // 2nd click within 450ms: enters "Lift & Drag" mode!
+  const handlePointerDown = (e, key) => {
+    const now = Date.now()
+    const diff = now - lastClickTimeRef.current
+    lastClickTimeRef.current = now
+
+    // Double-click detected (within 450ms)
+    if (diff > 0 && diff < 450) {
+      e.preventDefault()
+      isDraggingRef.current = true
+      setIsLifted(true)
+      dragStartXRef.current = e.clientX
+
+      // Measure current indicator position right at start of drag
+      const currentBtn = buttonsRef.current[activeTabRef.current]
+      const container = containerRef.current
+      if (currentBtn && container) {
+        const bRect = currentBtn.getBoundingClientRect()
+        const cRect = container.getBoundingClientRect()
+        initialLeftRef.current = bRect.left - cRect.left + container.scrollLeft
+      }
+
+      const onPointerMove = (moveEvent) => {
+        if (!isDraggingRef.current) return
+        const deltaX = moveEvent.clientX - dragStartXRef.current
+        setDragOffset(deltaX)
+
+        // Find which tab button's center is closest to current dragged circle center
+        const cont = containerRef.current
+        if (cont) {
+          const contRect = cont.getBoundingClientRect()
+          const currentCenter = initialLeftRef.current + deltaX + indicatorPos.width / 2
+
+          let closestKey = null
+          let minDistance = Infinity
+
+          for (const [tKey, tBtn] of Object.entries(buttonsRef.current)) {
+            if (!tBtn) continue
+            const bRect = tBtn.getBoundingClientRect()
+            const bCenter = bRect.left - contRect.left + cont.scrollLeft + bRect.width / 2
+            const dist = Math.abs(currentCenter - bCenter)
+            if (dist < minDistance) {
+              minDistance = dist
+              closestKey = tKey
+            }
+          }
+
+          // If close enough to a tab center (within half button width), select that tab
+          if (closestKey && minDistance < indicatorPos.width * 0.75) {
+            if (activeTabRef.current !== closestKey) {
+              activeTabRef.current = closestKey
+              setView(closestKey)
+            }
+          }
+        }
+      }
+
+      const onPointerUp = () => {
+        if (!isDraggingRef.current) return
+        isDraggingRef.current = false
+        setIsLifted(false)
+        setDragOffset(0)
+
+        // Snap indicator exactly to whatever tab ended up active
+        const targetBtn = buttonsRef.current[activeTabRef.current]
+        const cont = containerRef.current
+        if (targetBtn && cont) {
+          const btnRect = targetBtn.getBoundingClientRect()
+          const contRect = cont.getBoundingClientRect()
+          setIndicatorPos({
+            left: btnRect.left - contRect.left + cont.scrollLeft,
+            width: btnRect.width,
+            height: btnRect.height,
+            top: btnRect.top - contRect.top + cont.scrollTop,
+          })
+        }
+
+        window.removeEventListener('pointermove', onPointerMove)
+        window.removeEventListener('pointerup', onPointerUp)
+        window.removeEventListener('pointercancel', onPointerUp)
+      }
+
+      window.addEventListener('pointermove', onPointerMove)
+      window.addEventListener('pointerup', onPointerUp)
+      window.addEventListener('pointercancel', onPointerUp)
+    } else {
+      setView(key)
+    }
+  }
+
+  return (
+    <nav
+      className={`fixed bottom-3 sm:bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-[98vw] rounded-full transition-colors duration-200 select-none ${
+        isDark
+          ? 'bg-[#1a1744] border border-white/10 shadow-[0_12px_36px_rgba(0,0,0,0.45)]'
+          : 'bg-white border border-gray-100 shadow-[0_12px_36px_rgba(38,35,103,0.12)]'
+      }`}
+    >
+      <div
+        ref={containerRef}
+        className="relative rounded-full px-2 sm:px-3 py-1.5 flex items-center overflow-x-auto scrollbar-none"
+        style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+      >
+        {/*
+          ── Smooth Sliding & Lifting Circle Indicator ──────────────────
+          • When sliding between tabs: moves smoothly via cubic-bezier left transition.
+          • When double-click & held: lifts up (-10px Y, 1.15 scale, deep drop shadow)
+            and tracks your cursor seamlessly to any category!
+        */}
+        {ready && (
+          <div
+            className={`absolute pointer-events-none rounded-full ${
+              isDark
+                ? 'bg-white/10 border border-white/20'
+                : 'bg-gray-50/95 border border-gray-200/90'
+            }`}
+            style={{
+              top: indicatorPos.top,
+              left: isLifted ? initialLeftRef.current : indicatorPos.left,
+              width: indicatorPos.width,
+              height: indicatorPos.height,
+              transform: `translate3d(${isLifted ? dragOffset : 0}px, ${isLifted ? '-10px' : '0px'}, 0) scale(${isLifted ? 1.15 : 1})`,
+              transition: isLifted
+                ? 'transform 0.05s ease-out, box-shadow 0.2s ease, opacity 0.2s ease'
+                : 'left 0.35s cubic-bezier(0.25, 1, 0.5, 1), width 0.3s ease, transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.25s ease',
+              boxShadow: isLifted
+                ? isDark
+                  ? '0 20px 30px rgba(0, 0, 0, 0.7), 0 0 16px rgba(245, 201, 0, 0.35)'
+                  : '0 20px 32px rgba(38, 35, 103, 0.25), 0 0 12px rgba(38, 35, 103, 0.15)'
+                : isDark
+                  ? '0 2px 8px rgba(0, 0, 0, 0.2)'
+                  : '0 2px 8px rgba(38, 35, 103, 0.08)',
+              zIndex: isLifted ? 30 : 5,
+            }}
+          />
+        )}
+
+        {/* Mobile Menu Button */}
+        <button
+          onClick={onOpenMenu}
+          aria-label="Open full menu"
+          className="lg:hidden flex flex-col items-center justify-center w-[58px] sm:w-[64px] h-[50px] rounded-full active:scale-95 transition-all flex-shrink-0 relative z-10"
+        >
+          <Menu
+            size={18}
+            className={`stroke-[2.2] ${isDark ? 'text-[#F5C900]' : 'text-[#262367]'}`}
+          />
+          <span
+            className={`text-[9px] sm:text-[10px] mt-1 font-bold whitespace-nowrap leading-none ${
+              isDark ? 'text-[#F5C900]' : 'text-[#262367]'
+            }`}
+          >
+            Menu
+          </span>
+        </button>
+
+        {/* Mobile separator */}
+        <div
+          className={`lg:hidden w-px h-6 mx-1 flex-shrink-0 relative z-10 ${
+            isDark ? 'bg-white/15' : 'bg-gray-200'
+          }`}
+        />
+
+        {/* Left primary sections */}
+        <div className="flex items-center gap-1 flex-shrink-0 relative z-10">
+          {leftSections.map(({ key, label, Icon, badge, count, dot, drawerOnMobile }) => {
+            const active = view === key
+            return (
+              <button
+                key={key}
+                ref={el => (buttonsRef.current[key] = el)}
+                onPointerDown={e => handlePointerDown(e, key)}
+                className={`flex flex-col items-center justify-center w-[58px] sm:w-[64px] h-[50px] rounded-full transition-all duration-200 relative flex-shrink-0 ${
+                  drawerOnMobile ? 'hidden lg:flex' : 'flex'
+                } ${
+                  active
+                    ? isDark
+                      ? 'text-[#F5C900] font-bold'
+                      : 'text-[#262367] font-bold'
+                    : isDark
+                      ? 'text-white/70 hover:text-white active:scale-95'
+                      : 'text-slate-600 hover:text-[#262367] active:scale-95'
+                }`}
+                style={{ touchAction: 'none' }}
+              >
+                <div className="relative">
+                  <Icon
+                    size={18}
+                    className={
+                      active
+                        ? isDark
+                          ? 'stroke-[2.5] text-[#F5C900]'
+                          : 'stroke-[2.5] text-[#262367]'
+                        : isDark
+                          ? 'stroke-[2] text-white/70'
+                          : 'stroke-[2] text-slate-600'
+                    }
+                  />
+                  {badge && (
+                    <span className="min-w-[15px] h-[15px] px-1 rounded-full bg-[#262367] text-[#F5C900] text-[9px] font-extrabold flex items-center justify-center absolute -top-1.5 -right-2.5 shadow-sm">
+                      {count > 9 ? '9+' : count}
+                    </span>
+                  )}
+                  {dot && (
+                    <span className="w-2 h-2 rounded-full bg-amber-500 absolute -top-0.5 -right-1 animate-pulse" />
+                  )}
+                </div>
+                <span
+                  className={`text-[9px] sm:text-[10px] mt-1 leading-none whitespace-nowrap ${
+                    active
+                      ? isDark
+                        ? 'text-[#F5C900] font-bold'
+                        : 'text-[#262367] font-bold'
+                      : isDark
+                        ? 'text-white/70 font-medium'
+                        : 'text-slate-600 font-semibold'
+                  }`}
+                >
+                  {label}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+
+        {/* Vertical divider */}
+        <div
+          className={`w-px h-6 mx-1 sm:mx-1.5 flex-shrink-0 rounded-full relative z-10 ${
+            isDark ? 'bg-white/15' : 'bg-gray-200'
+          }`}
+        />
+
+        {/* Right sections */}
+        <div className="flex items-center gap-1 flex-shrink-0 relative z-10">
+          {rightSections.map(({ key, label, Icon, hasLock, onClick }) => (
+            <button
+              key={key}
+              onClick={onClick}
+              className={`flex flex-col items-center justify-center w-[58px] sm:w-[64px] h-[50px] rounded-full transition-all duration-200 relative flex-shrink-0 active:scale-95 ${
+                isDark
+                  ? 'text-white/70 hover:text-white'
+                  : 'text-slate-600 hover:text-[#262367]'
+              }`}
+            >
+              <div className="relative">
+                <Icon
+                  size={18}
+                  className={isDark ? 'stroke-[2] text-white/70' : 'stroke-[2] text-slate-600'}
+                />
+                {hasLock && (
+                  <Lock
+                    size={9}
+                    className={`absolute -top-1 -right-2 ${
+                      isDark ? 'text-[#F5C900]' : 'text-slate-400'
+                    }`}
+                  />
+                )}
+              </div>
+              <span
+                className={`text-[9px] sm:text-[10px] mt-1 font-semibold leading-none whitespace-nowrap ${
+                  isDark ? 'text-white/70' : 'text-slate-600'
+                }`}
+              >
+                {label}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </nav>
+  )
+}
+
+
 export default function Dashboard() {
   return <ThemeProvider><DashboardInner /></ThemeProvider>
 }
@@ -978,6 +1412,19 @@ function DashboardInner() {
   const [appealModal, setAppealModal] = useState(false)
   const [adminMessages, setAdminMessages] = useState([])
   const [loggingOut, setLoggingOut] = useState(false)
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
+  const [unreadMail, setUnreadMail] = useState(0)
+  useEffect(() => {
+    if (!profile?.uid) return
+    const q = query(collection(db, 'admin_messages'), where('recipient_uid', '==', profile.uid))
+    const unsub = onSnapshot(q, snap => {
+      const n = snap.docs
+        .map(d => d.data())
+        .filter(m => m.direction !== 'from_student' && !m.hidden_for_student && !m.read).length
+      setUnreadMail(n)
+    }, () => { })
+    return unsub
+  }, [profile?.uid])
 
   useEffect(() => {
     const localFallback = JSON.parse(localStorage.getItem('lcspace_announcements') || '[]')
@@ -1089,40 +1536,112 @@ function DashboardInner() {
   }, [profile])
 
 
+  const [readNotifIds, setReadNotifIds] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('lcspace_read_notifs') || '[]') } catch { return [] }
+  })
+
   const notifications = useMemo(() => {
     const list = []
     const today = localISO(new Date())
+    const shortToday = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
     const in3 = new Date(); in3.setDate(in3.getDate() + 3)
 
+    // 1. Announcements by Admin
+    announcements.forEach(a => {
+      list.push({
+        id: `a-${a.id}`,
+        type: 'alert',
+        category: 'announcement',
+        title: a.title || 'Campus Announcement',
+        message: a.content || a.message || '',
+        author: a.author || 'LCspace Admin',
+        time: a.created_at ? new Date(a.created_at.seconds * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'New',
+        rawDate: a.created_at?.seconds ? a.created_at.seconds * 1000 : Date.now()
+      })
+    })
+
+    // 2. Admin Mail & Broadcasts
+    adminMessages.forEach(m => {
+      if (m.direction === 'from_student' || m.hidden_for_student || m.read) return
+      list.push({
+        id: `m-${m.id}`,
+        type: 'mail',
+        category: 'mail',
+        title: m.recipient_id === 'all' ? 'Broadcast Announcement' : (m.sender_name ? `Message from ${m.sender_name}` : 'Message from Admin'),
+        message: m.subject ? `${m.subject}: ${m.message}` : m.message,
+        time: m.created_at ? new Date(m.created_at.seconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'New',
+        rawDate: m.created_at?.seconds ? m.created_at.seconds * 1000 : Date.now(),
+        mailId: m.id
+      })
+    })
+
+    // 3. Cyberspace Notifications
+    bookings
+      .filter(b => (b.booking_date === today || b.date?.includes(shortToday)) && ['Confirmed', 'Checked-In', 'Active'].includes(b.status))
+      .forEach(b => {
+        const isReady = ['Checked-In', 'Active'].includes(b.status)
+        list.push({
+          id: `cyber-${b.id}`,
+          type: isReady ? 'success' : 'info',
+          category: 'cyberspace',
+          title: isReady ? 'Cyberspace Session Ready' : 'Cyberspace Check-In Required',
+          message: isReady
+            ? `Your Cyberspace session for ${b.room_name} (${b.time}) is unlocked and ready to join!`
+            : `Your reservation for ${b.room_name} is confirmed. Please check in at the admin desk to receive your access code.`,
+          time: b.time,
+          booking: b
+        })
+      })
+
+    // 4. Bookings Today
     bookings
       .filter(b => b.booking_date === today && b.status !== 'Cancelled')
-      .forEach(b => list.push({ id: `t-${b.id}`, type: 'reminder', title: 'Booking Today', message: `${b.room_name} at ${b.time}`, time: 'Today' }))
+      .forEach(b => list.push({
+        id: `t-${b.id}`,
+        type: 'reminder',
+        category: 'booking',
+        title: 'Booking Today',
+        message: `${b.room_name} (${b.time}) — Status: ${b.status}`,
+        time: 'Today',
+        booking: b
+      }))
 
+    // 5. Upcoming Bookings
     bookings
       .filter(b => {
         if (!b.booking_date || b.booking_date === today || b.status === 'Cancelled') return false
         const d = new Date(b.booking_date + 'T00:00')
         return d > new Date() && d <= in3
       })
-      .forEach(b => list.push({ id: `u-${b.id}`, type: 'info', title: 'Upcoming Booking', message: `${b.room_name} — ${b.date}`, time: b.date }))
-
-    announcements.forEach(a => {
-      list.push({ id: `a-${a.id}`, type: 'alert', title: a.title, message: a.content, time: a.created_at ? new Date(a.created_at.seconds * 1000).toLocaleDateString() : 'New' })
-    })
-
-    adminMessages.forEach(m => {
-      if (m.direction === 'from_student' || m.hidden_for_student || m.read) return
-      list.push({
-        id: `m-${m.id}`,
+      .forEach(b => list.push({
+        id: `u-${b.id}`,
         type: 'info',
-        title: m.recipient_id === 'all' ? 'Broadcast' : 'Message from Admin',
-        message: m.subject || m.message,
-        time: m.created_at ? new Date(m.created_at.seconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'New'
-      })
-    })
+        category: 'booking',
+        title: 'Upcoming Booking',
+        message: `${b.room_name} on ${b.date} (${b.time})`,
+        time: b.date,
+        booking: b
+      }))
 
     return list.filter(n => !dismissedNotifs.includes(n.id))
   }, [bookings, announcements, adminMessages, dismissedNotifs])
+
+  const unreadNotifCount = notifications.filter(n => !readNotifIds.includes(n.id)).length
+
+  const handleMarkNotifRead = (id) => {
+    setReadNotifIds(prev => {
+      if (prev.includes(id)) return prev
+      const next = [...prev, id]
+      localStorage.setItem('lcspace_read_notifs', JSON.stringify(next))
+      return next
+    })
+  }
+
+  const handleMarkAllNotifsRead = () => {
+    const allIds = notifications.map(n => n.id)
+    setReadNotifIds(allIds)
+    localStorage.setItem('lcspace_read_notifs', JSON.stringify(allIds))
+  }
 
   const handleDismissNotification = (id) => {
     setDismissedNotifs(prev => [...prev, id])
@@ -1208,28 +1727,24 @@ function DashboardInner() {
       return
     }
 
-    // ── Validate time (slot must not have fully ended yet) ──
-    if (selectedDate === today && selectedTime) {
-      // Use the END part of the slot (e.g. '12:00 PM' from '10:00 AM – 12:00 PM')
-      const sep = selectedTime.includes('\u2013') ? '\u2013' : '-'
-      const endPart = (selectedTime.split(sep)[1] || '').trim()
-      const m = endPart.match(/(\d+):(\d+)\s*(AM|PM)/i)
-      if (m) {
-        let h = parseInt(m[1], 10); const mm = parseInt(m[2], 10)
-        const period = m[3].toUpperCase()
-        if (period === 'PM' && h !== 12) h += 12
-        if (period === 'AM' && h === 12) h = 0
-        // Use manual parsing for consistency and to avoid timezone issues
-        const [y, mon, dd] = selectedDate.split('-').map(Number)
-        const slotEnd = new Date(y, mon - 1, dd)
-        slotEnd.setHours(h, mm, 0, 0)
-
-        if (slotEnd.getTime() <= Date.now()) {
-          setBookingMsg({ type: 'error', text: 'This time slot has already ended. Please choose a later slot or a future date.' })
-          return
-        }
-      }
+    // ── Validate open-time rules (8:00 AM – 4:00 PM, 2 hrs max, overlap check) ──
+    const parsedRange = parseTimeRangeToMinutes(selectedTime)
+    if (!parsedRange) {
+      setBookingMsg({ type: 'error', text: 'Please enter a valid start and end time.' })
+      return
     }
+    const timeCheck = validateOpenTimeBooking({
+      startMin: parsedRange.startMin,
+      endMin: parsedRange.endMin,
+      dateStr: selectedDate,
+      roomId: selectedRoom,
+      allBookings,
+    })
+    if (!timeCheck.valid) {
+      setBookingMsg({ type: 'error', text: timeCheck.error })
+      return
+    }
+    const normalizedTime = timeCheck.formattedTime
 
     // ── Sanitize purpose field ──────────────────────────────
     const cleanPurpose = sanitizeText(purpose)
@@ -1248,20 +1763,6 @@ function DashboardInner() {
     )
     if (alreadyBookedToday) {
       setBookingMsg({ type: 'error', text: 'You already have a reservation on this date. Only one reservation is allowed per day.' })
-      return
-    }
-
-    // ── Prevent double booking (client-side fast check) ───────
-    // Slot is "taken" only while booking is active. Done/Cancelled/No-Show free the spot.
-    const SLOT_TAKEN_STATUSES = ['Pending', 'Confirmed', 'Checked-In', 'Active']
-    const isDoubleBooked = allBookings.some(b =>
-      b.room_id === selectedRoom &&
-      b.booking_date === selectedDate &&
-      b.time === selectedTime &&
-      SLOT_TAKEN_STATUSES.includes(b.status)
-    )
-    if (isDoubleBooked) {
-      setBookingMsg({ type: 'error', text: 'This time slot has already been reserved. Please choose a different time or room.' })
       return
     }
 
@@ -1285,18 +1786,22 @@ function DashboardInner() {
       }
     }
 
-    // ── Server-side conflict check before writing ──────────────
+    // ── Server-side overlap conflict check before writing ──────
     if (!sessionStorage.getItem('dev_user')) {
       const conflictSnap = await getDocs(query(
         collection(db, 'bookings'),
         where('room_id', '==', selectedRoom),
-        where('booking_date', '==', selectedDate),
-        where('time', '==', selectedTime)
+        where('booking_date', '==', selectedDate)
       ))
       const ACTIVE_STATUSES = ['Pending', 'Confirmed', 'Checked-In', 'Active']
-      const hasConflict = conflictSnap.docs.some(d => ACTIVE_STATUSES.includes(d.data().status))
+      const hasConflict = conflictSnap.docs.some(d => {
+        const data = d.data()
+        if (!ACTIVE_STATUSES.includes(data.status)) return false
+        const otherRange = parseTimeRangeToMinutes(data.time)
+        return otherRange && rangesOverlap(parsedRange.startMin, parsedRange.endMin, otherRange.startMin, otherRange.endMin)
+      })
       if (hasConflict) {
-        setBookingMsg({ type: 'error', text: 'This time slot was just taken. Please choose a different time or room.' })
+        setBookingMsg({ type: 'error', text: 'This time overlaps with another reservation that was just made. Please pick a different time or room.' })
         setSubmitting(false)
         return
       }
@@ -1315,7 +1820,7 @@ function DashboardInner() {
       facility: room?.name || '',
       booking_date: selectedDate,
       date: new Date(selectedDate + 'T00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-      time: selectedTime,
+      time: normalizedTime,
       purpose: cleanPurpose,
       group_size: Math.min(Math.max(parseInt(groupSize) || 1, 1), 8),
       status: 'Pending',
@@ -1357,7 +1862,42 @@ function DashboardInner() {
   const displayName = profile?.preferred_name || profile?.name || 'Student'
   const firstName = displayName.split(' ')[0]
 
-  const PAGE_TITLES = { overview: `Welcome, ${firstName}`, reserve: 'Reserve a Facility', bookings: 'My Reservations', mail: 'Admin Mailbox', help: 'Help & Support', settings: 'Account Settings' }
+  const canAccessCyberspace = CYBERSPACE_TEST_MODE || ['Checked-In', 'Active'].includes(todayBooking?.status)
+
+  function handleCyberspace() {
+    // Cyberspace asks for passcode without depending on time reservation availability
+    const relevantBooking = todayBooking || bookings.find(b =>
+      ['Confirmed', 'Checked-In', 'Active'].includes(b.status)
+    ) || bookings.find(b => b.status !== 'Cancelled') || null
+
+    setCyberspaceModal({ state: 'needs_password', booking: relevantBooking })
+  }
+
+  async function handleRequestRenewal(booking, addMins) {
+    const check = validateRenewalRequest({ booking, addMins, allBookings })
+    if (!check.valid) return { error: check.error }
+    const docKey = booking.docId || booking.firestoreId
+    if (!docKey) return { error: 'Booking record ID is missing.' }
+    try {
+      await updateDoc(doc(db, 'bookings', docKey), {
+        renewal_status: 'Pending',
+        renewal_requested_time: check.newTimeStr,
+        renewal_requested_end: minutesTo12Hour(check.newEndMin),
+        renewal_duration_mins: addMins,
+        renewal_requested_at: serverTimestamp(),
+      })
+      return { success: true, newTimeStr: check.newTimeStr }
+    } catch (err) {
+      console.error('Renewal request error:', err)
+      return { error: err?.message || 'Unable to submit renewal request. Please try again.' }
+    }
+  }
+
+    const strikes = profile?.strike_count ?? 0
+
+
+
+  const PAGE_TITLES = { overview: `Welcome, ${firstName}`, reserve: 'Reserve a Facility', bookings: 'My Reservations', notifications: 'Notifications & Announcements', mail: 'Admin Mailbox', help: 'Help & Support', guide: 'Guide & Rules', settings: 'Account Settings' }
 
   return (
     <div data-theme={theme} className="flex h-screen overflow-hidden" style={{ background: PAGE_BG[theme] }}>
@@ -1376,10 +1916,23 @@ function DashboardInner() {
         setCyberspaceModal={setCyberspaceModal}
         setAppealModal={setAppealModal}
         pendingAppeal={pendingAppeal}
+        unreadNotifCount={unreadNotifCount}
+        onCyberspace={handleCyberspace}
+        canAccessCyberspace={canAccessCyberspace}
+        sidebarOpen={mobileSidebarOpen}
+        onCloseSidebar={() => setMobileSidebarOpen(false)}
       />
-      <div className="ml-64 flex-1 flex flex-col overflow-hidden">
-        <TopBar title={PAGE_TITLES[view]} notifications={notifications} profile={profile} onDismissNotification={handleDismissNotification} />
-        <main className="flex-1 overflow-auto">
+      <div className="ml-0 flex-1 flex flex-col overflow-hidden w-full min-w-0">
+        <TopBar
+          title={PAGE_TITLES[view]}
+          profile={profile}
+          onSignOut={handleSignOut}
+          setView={setView}
+          strikes={strikes}
+          onAppeal={() => setAppealModal(true)}
+          onToggleSidebar={() => setMobileSidebarOpen(prev => !prev)}
+        />
+        <main className="flex-1 overflow-auto pb-28">
           {view === 'overview' && (
             <Overview firstName={firstName} profile={profile} bookings={bookings} todayBooking={todayBooking} setView={setView} today={today} announcements={announcements} allBookings={allBookings} />
           )}
@@ -1394,12 +1947,26 @@ function DashboardInner() {
           {view === 'bookings' && (
             <Reservations
               bookings={bookings}
+              allBookings={allBookings}
               setView={setView}
               statusStyles={STATUS_STYLES}
               onDelete={handleDeleteBooking}
               onCancel={handleCancelBooking}
+              onRequestRenewal={handleRequestRenewal}
               now={now}
               onReceipt={setReceiptModal}
+            />
+          )}
+          {view === 'notifications' && (
+            <NotificationsView
+              notifications={notifications}
+              announcements={announcements}
+              readNotifIds={readNotifIds}
+              onMarkRead={handleMarkNotifRead}
+              onMarkAllRead={handleMarkAllNotifsRead}
+              onDismiss={handleDismissNotification}
+              setView={setView}
+              onCyberspace={handleCyberspace}
             />
           )}
           {view === 'calendar' && (
@@ -1462,6 +2029,18 @@ function DashboardInner() {
         pendingAppeal={pendingAppeal}
       />
 
+      {/* Floating Oval Navigation Bar */}
+      <FloatingOvalNavBar
+        view={view}
+        setView={setView}
+        onOpenMenu={() => setMobileSidebarOpen(true)}
+        onCyberspace={handleCyberspace}
+        onLibrary={() => setCyberspaceModal({ state: 'library_unavailable', booking: null })}
+        onAppeal={() => setAppealModal(true)}
+        unreadNotifCount={unreadNotifCount}
+        unreadMail={unreadMail}
+      />
+
       {/* Floating Messages launcher — hidden while already in Mail */}
       {view !== 'mail' && <MessagesFab profile={profile} messages={adminMessages} onOpen={() => setView('mail')} />}
 
@@ -1497,25 +2076,168 @@ function DashboardInner() {
 }
 
 // ─────────────────────────────────────────────────────────────
-// TOP BAR
+// TOP BAR (With Strike Count and Profile Menu on Top-Right)
 // ─────────────────────────────────────────────────────────────
 
-function TopBar({ title, notifications, profile, onDismissNotification }) {
+function TopBarProfile({ profile, onSignOut, setView, strikes = 0, onAppeal }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef(null)
+
+  useEffect(() => {
+    function handleClick(e) {
+      if (ref.current && !ref.current.contains(e.target)) setOpen(false)
+    }
+    document.addEventListener('mousedown', handleClick)
+    return () => document.removeEventListener('mousedown', handleClick)
+  }, [])
+
+  const fullName = profile?.preferred_name || profile?.name || 'Student'
+  const firstName = fullName.split(' ')[0]
+  const dept = profile?.department || ''
+  const sid = profile?.student_id || ''
+  const email = profile?.email || ''
+  const avatar = profile?.photo_url ||
+    `https://ui-avatars.com/api/?name=${encodeURIComponent(profile?.name || 'S')}&background=152243&color=F5C900&size=64&rounded=true`
+  const isActive = (profile?.status ?? 'ACTIVE') === 'ACTIVE'
+  const strikeCount = strikes ?? 0
+  const isDanger = strikeCount >= 2
+  const isWarn = strikeCount === 1
+
+  return (
+    <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0" ref={ref}>
+      {/* Professional Strike Status Indicator */}
+      <button
+        onClick={onAppeal}
+        className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-gray-200 dark:border-white/10 bg-white/70 dark:bg-white/5 hover:bg-gray-100 dark:hover:bg-white/10 transition-all text-xs text-gray-700 dark:text-gray-200 shadow-sm"
+        title="Account Standing & Strikes — Click to view/appeal"
+      >
+        <span className="text-[11px] font-medium text-gray-500 dark:text-gray-400">Strikes</span>
+        {/* 3 clean status pips */}
+        <div className="flex items-center gap-1">
+          {[1, 2, 3].map(i => {
+            const filled = i <= strikeCount
+            return (
+              <span
+                key={i}
+                className={`w-2 h-2 rounded-full transition-all ${
+                  filled
+                    ? isDanger ? 'bg-red-500 ring-2 ring-red-400/30' : 'bg-amber-400'
+                    : 'bg-gray-200 dark:bg-white/15'
+                }`}
+              />
+            )
+          })}
+        </div>
+        <span className={`font-mono text-xs font-bold ${
+          isDanger ? 'text-red-600 dark:text-red-400' : isWarn ? 'text-amber-600 dark:text-amber-400' : 'text-gray-600 dark:text-gray-300'
+        }`}>
+          {strikeCount}/3
+        </span>
+      </button>
+
+      {/* Profile Avatar Button */}
+      <div className="relative">
+        <button
+          onClick={() => setOpen(o => !o)}
+          className="flex items-center gap-2 p-1 sm:px-2 sm:py-1 rounded-full border border-gray-200 dark:border-white/10 bg-white/70 dark:bg-white/5 hover:bg-gray-100 dark:hover:bg-white/10 transition shadow-sm"
+          title="Account Profile"
+        >
+          <div className="relative flex-shrink-0">
+            <img src={avatar} alt={firstName} className="w-8 h-8 rounded-full object-cover ring-2 ring-[#262367]/20 dark:ring-white/20" />
+            <span className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-white dark:border-[#0d0c1a] ${isActive ? 'bg-emerald-500' : 'bg-red-500'}`} />
+          </div>
+          <div className="hidden md:flex flex-col text-left">
+            <span className="text-xs font-bold text-gray-900 dark:text-white leading-tight truncate max-w-[120px]">{firstName}</span>
+            <span className="text-[10px] text-gray-500 dark:text-white/50 leading-tight truncate max-w-[120px]">{sid || dept}</span>
+          </div>
+          <ChevronDown size={14} className={`hidden md:block text-gray-400 transition-transform ${open ? 'rotate-180' : ''}`} />
+        </button>
+
+        {/* Dropdown Menu — ONLY Student Info + Sign Out */}
+        {open && (
+          <div className="absolute top-full right-0 mt-2 w-72 bg-white/95 dark:bg-[#1a1744]/95 backdrop-blur-xl rounded-2xl shadow-2xl border border-gray-100 dark:border-white/10 overflow-hidden z-50 animate-in fade-in zoom-in-95 duration-150 ring-1 ring-black/5">
+            {/* Student Info Card */}
+            <div className="p-4 bg-gradient-to-br from-gray-50 to-blue-50/30 dark:from-white/[0.04] dark:to-transparent border-b border-gray-100 dark:border-white/10">
+              <div className="flex items-center gap-3 mb-2">
+                <img src={avatar} alt={firstName} className="w-10 h-10 rounded-full object-cover ring-2 ring-[#262367]/15" />
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-gray-900 dark:text-white truncate">{fullName}</p>
+                  <p className="text-xs text-gray-500 dark:text-white/60 truncate">{email}</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2 mt-3 pt-3 border-t border-gray-200/50 dark:border-white/10 text-[11px]">
+                {sid && (
+                  <div className="bg-white/70 dark:bg-white/5 p-2 rounded-xl border border-gray-200/50 dark:border-white/5">
+                    <span className="block text-[10px] uppercase font-bold text-gray-400 dark:text-white/40">Student ID</span>
+                    <span className="font-mono font-bold text-[#262367] dark:text-[#F5C900]">{sid}</span>
+                  </div>
+                )}
+                {dept && (
+                  <div className="bg-white/70 dark:bg-white/5 p-2 rounded-xl border border-gray-200/50 dark:border-white/5">
+                    <span className="block text-[10px] uppercase font-bold text-gray-400 dark:text-white/40">Department</span>
+                    <span className="font-medium text-gray-700 dark:text-white/80 truncate block">{dept}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Sign Out Only */}
+            <div className="p-2">
+              <button
+                onClick={() => { setOpen(false); onSignOut() }}
+                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10 active:scale-98 transition-all"
+              >
+                <LogOut size={15} />
+                Sign Out
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function TopBar({ title, profile, onSignOut, setView, strikes = 0, onAppeal, onToggleSidebar }) {
   const { theme } = useTheme()
   const isDark = theme === 'dark'
   const dateStr = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
 
   return (
-    <header className={`lc-topbar h-[60px] backdrop-blur-xl px-8 flex items-center justify-between flex-shrink-0 sticky top-0 z-20 border-b ${
-      isDark ? 'bg-[#0d0c1a]/80 border-white/10' : 'bg-white/80 border-gray-200'
+    <header className={`lc-topbar h-[64px] backdrop-blur-xl px-4 sm:px-8 flex items-center justify-between flex-shrink-0 sticky top-0 z-30 border-b ${
+      isDark ? 'bg-[#0d0c1a]/85 border-white/10' : 'bg-white/85 border-gray-200'
     }`}>
-      <div>
-        <h1 className={`text-sm font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}>{title}</h1>
-        <p className={`text-[10px] mt-0.5 ${isDark ? 'text-white/40' : 'text-gray-400'}`}>{dateStr}</p>
+      {/* Left: Brand logo + Title + Date */}
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        <button
+          onClick={onToggleSidebar}
+          className="lg:hidden p-1.5 -ml-1 sm:p-2 sm:-ml-2 rounded-xl text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-white/10 transition flex items-center justify-center flex-shrink-0"
+          aria-label="Toggle menu"
+        >
+          <Menu size={22} />
+        </button>
+        <img
+          src="/assets/img/Schoollogo.png"
+          alt="USPF"
+          className="w-8 h-8 object-contain flex-shrink-0"
+          onError={e => { e.target.style.display = 'none' }}
+        />
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h1 className={`text-sm sm:text-base font-bold ${isDark ? 'text-white' : 'text-gray-900'} truncate`}>{title}</h1>
+          </div>
+          <p className={`text-[10px] sm:text-[11px] ${isDark ? 'text-white/40' : 'text-gray-400'} truncate`}>{dateStr}</p>
+        </div>
       </div>
-      <div className="flex items-center gap-3">
-        <NotificationBell notifications={notifications} onDismiss={onDismissNotification} />
-      </div>
+
+      {/* Right: Strike count followed by Profile dropdown */}
+      <TopBarProfile
+        profile={profile}
+        onSignOut={onSignOut}
+        setView={setView}
+        strikes={strikes}
+        onAppeal={onAppeal}
+      />
     </header>
   )
 }
@@ -1578,11 +2300,12 @@ function SidebarProfileCard({ profile, onSignOut, setView }) {
   )
 }
 
-function Sidebar({ view, setView, displayName, profile, todayBooking, bookings, onSignOut, navigate, setAlertMsg, setCyberspaceModal, setAppealModal, pendingAppeal }) {
+function Sidebar({ view, setView, displayName, profile, todayBooking, bookings, onSignOut, navigate, setAlertMsg, setCyberspaceModal, setAppealModal, pendingAppeal, unreadNotifCount = 0, onCyberspace, canAccessCyberspace, sidebarOpen, onCloseSidebar }) {
   const NAV = [
     { key: 'overview', Icon: LayoutDashboard, label: 'Overview' },
     { key: 'reserve', Icon: Calendar, label: 'Reserve Facility' },
     { key: 'bookings', Icon: ClipboardList, label: 'My Reservations' },
+    { key: 'notifications', Icon: Bell, label: 'Notifications' },
     { key: 'calendar', Icon: CalendarDays, label: 'My Calendar' },
     { key: 'mail', Icon: Mail, label: 'Mail' },
     { key: 'help', Icon: HelpCircle, label: 'Help & Support' },
@@ -1608,73 +2331,40 @@ function Sidebar({ view, setView, displayName, profile, todayBooking, bookings, 
   }, [profile?.uid])
   const unseen = { mail: unreadMail > 0 }
 
-
-  const canAccessCyberspace = CYBERSPACE_TEST_MODE || ['Checked-In', 'Active'].includes(todayBooking?.status)
-
-  function handleCyberspace() {
-    // TEMP testing bypass — open the session directly, skip all access gates.
-    if (CYBERSPACE_TEST_MODE) { navigate('/session'); return }
-    // No booking today at all
-    if (!todayBooking) {
-      const hasPendingBooking = (bookings || []).some(b => b.status !== 'Cancelled')
-      setCyberspaceModal({ state: 'no_booking', booking: null, hasPendingBooking })
-      return
-    }
-    // Session is already done/cancelled — no access code should be shown
-    if (['Done', 'Cancelled', 'No-Show'].includes(todayBooking.status)) {
-      setCyberspaceModal({ state: 'expired', booking: todayBooking })
-      return
-    }
-    // Booking exists but not yet confirmed by admin
-    if (!['Confirmed', 'Checked-In', 'Active'].includes(todayBooking.status)) {
-      setCyberspaceModal({ state: 'not_confirmed', booking: todayBooking })
-      return
-    }
-    // Confirmed but not yet checked in at admin desk
-    if (todayBooking.status === 'Confirmed') {
-      setCyberspaceModal({ state: 'not_checked_in', booking: todayBooking })
-      return
-    }
-    // Parse the reserved time window
-    const slot = parseTimeSlot(todayBooking.time, todayBooking.booking_date)
-    if (slot) {
-      const nowMs = Date.now()
-      if (nowMs < slot.startMs) {
-        // Too early — session hasn't started yet
-        setCyberspaceModal({ state: 'too_early', booking: todayBooking })
-        return
-      }
-      if (nowMs > slot.endMs) {
-        // Session window has passed
-        setCyberspaceModal({ state: 'expired', booking: todayBooking })
-        return
-      }
-    }
-    // All checks passed — prompt for access code
-    setCyberspaceModal({ state: 'needs_password', booking: todayBooking })
-  }
-
   return (
-    <aside className="lc-sidebar w-64 bg-[#262367] flex flex-col fixed inset-y-0 left-0 z-30 border-r border-white/10">
+    <>
+      {sidebarOpen && (
+        <div onClick={onCloseSidebar} className="fixed inset-0 bg-black/60 backdrop-blur-sm z-40 lg:hidden transition-opacity" />
+      )}
+      <aside className={`lc-sidebar w-64 bg-[#262367] flex flex-col fixed inset-y-0 left-0 z-50 border-r border-white/10 transform transition-transform duration-300 ease-in-out ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
 
       {/* Brand */}
-      <div className="h-[60px] flex items-center gap-3 px-5 border-b border-white/10 flex-shrink-0">
-        <img
-          src="/assets/img/Schoollogo.png" alt="USPF"
-          className="w-8 h-8 object-contain flex-shrink-0"
-          onError={e => { e.target.style.display = 'none' }}
-        />
-        <div className="min-w-0">
-          <p className="text-sm font-semibold text-white leading-tight">LCspace</p>
-          <p className="text-[10px] text-[#F5C900] leading-tight mt-0.5">Student Portal</p>
+      <div className="h-[60px] flex items-center justify-between px-5 border-b border-white/10 flex-shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <img
+            src="/assets/img/Schoollogo.png" alt="USPF"
+            className="w-8 h-8 object-contain flex-shrink-0"
+            onError={e => { e.target.style.display = 'none' }}
+          />
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-white leading-tight">LCspace</p>
+            <p className="text-[10px] text-[#F5C900] leading-tight mt-0.5">Student Portal</p>
+          </div>
         </div>
+        <button
+          onClick={onCloseSidebar}
+          className="lg:hidden p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/10 transition"
+          title="Close Navigation"
+        >
+          <X size={18} />
+        </button>
       </div>
 
       {/* Main nav */}
       <nav className="flex-1 px-3 py-3 overflow-y-auto">
         <div className="space-y-0.5">
           {NAV.map(({ key, Icon, label }) => (
-            <button key={key} onClick={() => setView(key)}
+            <button key={key} onClick={() => { setView(key); onCloseSidebar?.() }}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors text-left relative ${view === key
                 ? 'bg-white/10 text-white font-medium'
                 : 'text-white/50 hover:text-white/80 hover:bg-white/[0.05]'
@@ -1684,7 +2374,12 @@ function Sidebar({ view, setView, displayName, profile, todayBooking, bookings, 
               {key === 'settings' && missingRecovery && (
                 <span className="w-2 h-2 rounded-full bg-red-500 absolute right-3 shadow-[0_0_8px_rgba(239,68,68,0.6)]"></span>
               )}
-              {unseen[key] && view !== key && (
+              {key === 'notifications' && unreadNotifCount > 0 && view !== 'notifications' && (
+                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#F5C900] text-[#262367] text-[10px] font-extrabold flex items-center justify-center absolute right-3 shadow-[0_0_8px_rgba(245,201,0,0.7)]">
+                  {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+                </span>
+              )}
+              {key !== 'notifications' && unseen[key] && view !== key && (
                 <span className="w-2 h-2 rounded-full bg-[#F5C900] absolute right-3 shadow-[0_0_8px_rgba(245,201,0,0.7)] animate-pulse"></span>
               )}
             </button>
@@ -1694,13 +2389,13 @@ function Sidebar({ view, setView, displayName, profile, todayBooking, bookings, 
         {/* Resources */}
         <div className="mt-5 pt-4 border-t border-white/10 space-y-0.5">
           <p className="px-3 mb-1.5 text-[10px] font-medium text-white/25 uppercase tracking-wider">Resources</p>
-          <button onClick={handleCyberspace}
+          <button onClick={() => { onCyberspace?.(); onCloseSidebar?.() }}
             className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-white/50 hover:text-white/80 hover:bg-white/[0.05] transition-colors">
             <Monitor size={15} className="flex-shrink-0" />
             <span className="flex-1 text-left">Cyberspace</span>
-            {!canAccessCyberspace && <Lock size={11} className="text-white/20 flex-shrink-0" />}
+            <Lock size={11} className="text-white/20 flex-shrink-0" />
           </button>
-          <button onClick={() => setCyberspaceModal({ state: 'library_unavailable', booking: null })}
+          <button onClick={() => { setCyberspaceModal({ state: 'library_unavailable', booking: null }); onCloseSidebar?.() }}
             className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-white/50 hover:text-white/80 hover:bg-white/[0.05] transition-colors">
             <BookOpen size={15} className="flex-shrink-0" />
             <span className="flex-1 text-left">Library Catalog</span>
@@ -1741,9 +2436,9 @@ function Sidebar({ view, setView, displayName, profile, todayBooking, bookings, 
         )
       })()}
 
-      <SidebarProfileCard profile={profile} onSignOut={onSignOut} setView={setView} />
-
+      <SidebarProfileCard profile={profile} onSignOut={onSignOut} setView={v => { setView(v); onCloseSidebar?.() }} />
     </aside>
+    </>
   )
 }
 
@@ -1758,6 +2453,28 @@ function Overview({ firstName, profile, bookings, todayBooking, setView, today, 
   const strikes = profile?.strike_count ?? 0
   const status = profile?.status ?? 'ACTIVE'
   const [announcementIdx, setAnnouncementIdx] = useState(0)
+
+  const weekDays = useMemo(() => {
+    const result = []
+    const d = new Date()
+    const day = d.getDay()
+    const diffToMon = day === 0 ? 1 : day === 6 ? 2 : 1 - day
+    const mon = new Date(d)
+    mon.setDate(d.getDate() + diffToMon)
+    for (let i = 0; i < 5; i++) {
+      const w = new Date(mon)
+      w.setDate(mon.getDate() + i)
+      result.push({
+        iso: localISO(w),
+        shortDay: w.toLocaleDateString('en-US', { weekday: 'short' }),
+        fullDay: w.toLocaleDateString('en-US', { weekday: 'long' }),
+        dateStr: w.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+      })
+    }
+    return result
+  }, [])
+
+  const [selectedDayISO, setSelectedDayISO] = useState(today)
 
   useEffect(() => {
     if (!announcements || announcements.length <= 1) return
@@ -1777,10 +2494,10 @@ function Overview({ firstName, profile, bookings, todayBooking, setView, today, 
   const missingRecovery = !profile?.recovery_email || !profile?.recovery_question || !profile?.recovery_answer;
 
   return (
-    <div className="p-8 max-w-5xl mx-auto">
+    <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto">
 
       {/* ── Building hero ── */}
-      <div className="relative rounded-3xl overflow-hidden mb-6 shadow-2xl" style={{ height: '230px' }}>
+      <div className="relative rounded-2xl sm:rounded-3xl overflow-hidden mb-5 sm:mb-6 shadow-xl sm:shadow-2xl min-h-[220px] sm:h-[230px]">
         {/* Full building image centered to show sky + building + grass */}
         <img
           src="/assets/img/20230127_JUECO_BUILDING-1.jpg"
@@ -1794,15 +2511,15 @@ function Overview({ firstName, profile, bookings, todayBooking, setView, today, 
         <div className="absolute inset-0 bg-gradient-to-t from-black/30 via-transparent to-transparent" />
 
         {/* Content */}
-        <div className="relative z-10 flex flex-col justify-center h-full px-9">
-          <div className="flex items-center gap-2 mb-3">
+        <div className="relative z-10 flex flex-col justify-center h-full px-5 py-5 sm:px-9 sm:py-0">
+          <div className="flex items-center gap-2 mb-2 sm:mb-3">
             <div className="w-6 h-6 rounded-lg bg-[#F5C900]/20 flex items-center justify-center">
               <BookOpen size={12} className="text-[#F5C900]" />
             </div>
             <span className="text-[10px] font-bold text-[#F5C900] uppercase tracking-[0.2em]">LCspace</span>
           </div>
-          <h2 className="text-white font-extrabold text-2xl leading-tight mb-1.5">Learning Commons Space</h2>
-          <p className="text-white/65 text-xs leading-relaxed mb-3 max-w-[260px] line-clamp-3">
+          <h2 className="text-white font-extrabold text-xl sm:text-2xl leading-tight mb-1.5">Learning Commons Space</h2>
+          <p className="text-white/65 text-xs leading-relaxed mb-3 max-w-full sm:max-w-[260px] line-clamp-3">
             LCspace is the University of Southern Philippines Foundation's collaborative learning hub — a purpose-built facility designed to support group study, creative projects, and digital collaboration through modern spaces and Cyberspace technology.
           </p>
           <div className="flex flex-col gap-1">
@@ -1818,14 +2535,14 @@ function Overview({ firstName, profile, bookings, todayBooking, setView, today, 
         <div className="absolute top-0 right-0 w-48 h-48 bg-white/5 rounded-full translate-x-16 -translate-y-16 pointer-events-none" />
         <div className="absolute bottom-0 left-1/2 w-32 h-32 bg-white/[0.03] rounded-full -translate-x-8 translate-y-10 pointer-events-none" />
 
-        <div className="relative z-10 flex items-center">
+        <div className="relative z-10 flex flex-col md:flex-row md:items-center">
 
           {/* Left — Announcement */}
-          <div className="flex-1 flex items-center gap-4 px-6 py-5 min-w-0">
+          <div className="flex-1 flex items-center gap-3.5 sm:gap-4 px-5 py-4 sm:px-6 sm:py-5 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center flex-shrink-0">
               <Megaphone size={17} className={announcements?.length > 0 ? 'text-[#F5C900]' : 'text-white/30'} />
             </div>
-            <div className="min-w-0 animate-in fade-in duration-500" key={announcementIdx}>
+            <div className="min-w-0 flex-1 animate-in fade-in duration-500" key={announcementIdx}>
               <p className="text-[10px] font-bold text-white/40 uppercase tracking-widest mb-0.5">Announcement</p>
               <p className="text-white font-bold text-sm leading-snug truncate">
                 {announcements?.length > 0 ? announcements[announcementIdx]?.title : 'No new announcements'}
@@ -1843,11 +2560,12 @@ function Overview({ firstName, profile, bookings, todayBooking, setView, today, 
             </div>
           </div>
 
-          {/* Short center divider */}
-          <div className="w-px h-8 bg-white/15 flex-shrink-0 rounded-full" />
+          {/* Center divider: vertical on desktop, horizontal on mobile */}
+          <div className="hidden md:block w-px h-8 bg-white/15 flex-shrink-0 rounded-full" />
+          <div className="block md:hidden h-px w-full bg-white/10" />
 
           {/* Right — Booking status */}
-          <div className="flex-1 flex items-center gap-4 px-6 py-5 min-w-0">
+          <div className="flex-1 flex items-center gap-3.5 sm:gap-4 px-5 py-4 sm:px-6 sm:py-5 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center flex-shrink-0">
               <Calendar size={17} className={todayBooking ? 'text-[#F5C900]' : 'text-white/30'} />
             </div>
@@ -1896,7 +2614,7 @@ function Overview({ firstName, profile, bookings, todayBooking, setView, today, 
 
       {/* ── Available Facilities ── */}
       <div>
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center justify-between mb-3">
           <h3 className={`font-bold flex items-center gap-2 text-sm ${isDark ? 'text-white' : 'text-gray-900'}`}>
             <Building2 size={15} className="text-[#262367]" /> Available Facilities
           </h3>
@@ -1904,60 +2622,102 @@ function Overview({ firstName, profile, bookings, todayBooking, setView, today, 
             Reserve <ChevronRight size={13} />
           </button>
         </div>
-        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+
+        {/* Mon – Fri Day Selector */}
+        <div className="flex items-center gap-2 mb-4 overflow-x-auto pb-1">
+          {weekDays.map(d => {
+            const isSelected = d.iso === selectedDayISO
+            const isToday = d.iso === today
+            return (
+              <button
+                key={d.iso}
+                onClick={() => setSelectedDayISO(d.iso)}
+                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 flex-shrink-0 whitespace-nowrap ${
+                  isSelected
+                    ? 'bg-[#262367] text-white shadow-md shadow-[#262367]/20 scale-[1.02]'
+                    : isDark
+                      ? 'bg-white/10 text-white/70 hover:bg-white/15'
+                      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                }`}
+              >
+                <span>{d.fullDay}</span>
+                {isToday && (
+                  <span className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-[#F5C900]' : 'bg-[#262367]'}`} />
+                )}
+              </button>
+            )
+          })}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
           {ROOMS.map(room => {
-            const fmtSlotShort = slot => {
-              const parts = slot.replace(/–|—/g, '-').split('-').map(s => s.trim())
-              if (parts.length < 2) return slot
-              const fmt = t => t.replace(':00', '').replace(' ', '')
-              return `${fmt(parts[0])}–${fmt(parts[1])}`
-            }
+            const roomBookings = getActiveBookingsForRoomDate(allBookings, room.id, selectedDayISO)
+            const freeWindows = getRoomFreeIntervals(roomBookings)
+            const isTodaySelected = selectedDayISO === today
+            const nowMins = new Date().getHours() * 60 + new Date().getMinutes()
+            const inUseNow = isTodaySelected && roomBookings.some(b => b._range && nowMins >= b._range.startMin && nowMins < b._range.endMin)
+            const isFull = freeWindows.length === 0
+            const selectedDayLabel = isTodaySelected
+              ? "Today's Schedule"
+              : `${weekDays.find(w => w.iso === selectedDayISO)?.shortDay || ''}'s Schedule`
+
+            // Combine reserved + open intervals chronologically for a clean timeline list
+            const timeline = [
+              ...roomBookings.map(b => ({ startMin: b._range.startMin, label: b.time, type: 'booked' })),
+              ...freeWindows.map(fw => ({ startMin: fw.startMin, label: fw.label, type: 'open' })),
+            ].sort((a, b) => a.startMin - b.startMin)
+
             return (
               <div key={room.id} onClick={() => setView('reserve')}
-                className={`rounded-2xl border p-3 hover:shadow-md transition-all group cursor-pointer flex flex-col ${isDark ? 'bg-white/5 border-white/10 hover:border-white/20' : 'bg-white border-gray-100 hover:border-[#262367]/20'}`}>
-                <div className="flex items-center gap-2 mb-2">
-                  <div className={`w-7 h-7 rounded-lg flex items-center justify-center group-hover:bg-white/15 transition flex-shrink-0 ${isDark ? 'bg-white/10' : 'bg-[#262367]/5 group-hover:bg-[#262367]/10'}`}>
-                    <room.Icon size={13} className="text-[#262367]" />
+                className={`rounded-2xl border p-4 hover:shadow-md transition-all group cursor-pointer flex flex-col justify-between ${isDark ? 'bg-white/5 border-white/10 hover:border-white/20' : 'bg-white border-gray-100 hover:border-[#262367]/25'}`}>
+                <div>
+                  <div className="flex items-start justify-between gap-2 mb-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className={`w-8 h-8 rounded-xl flex items-center justify-center transition flex-shrink-0 ${isDark ? 'bg-white/10' : 'bg-[#262367]/[0.06] group-hover:bg-[#262367]/10'}`}>
+                        <room.Icon size={14} className={isDark ? 'text-[#F5C900]' : 'text-[#262367]'} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className={`font-bold text-xs leading-snug truncate ${isDark ? 'text-white' : 'text-gray-900'}`}>{room.name}</p>
+                        <p className={`text-[10px] ${isDark ? 'text-white/40' : 'text-gray-400'}`}>{room.capacityLabel}</p>
+                      </div>
+                    </div>
+                    <span className={`inline-flex items-center gap-1 text-[10px] font-semibold flex-shrink-0 ${
+                      inUseNow
+                        ? 'text-red-500'
+                        : isFull
+                          ? 'text-amber-600'
+                          : isDark ? 'text-emerald-400' : 'text-emerald-600'
+                    }`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${inUseNow ? 'bg-red-500' : isFull ? 'bg-amber-500' : 'bg-emerald-500'}`} />
+                      {inUseNow ? 'In Use' : isFull ? 'Full' : 'Open'}
+                    </span>
                   </div>
-                  <div className="min-w-0">
-                    <p className={`font-bold text-[11px] leading-snug line-clamp-1 ${isDark ? 'text-white' : 'text-gray-900'}`}>{room.name}</p>
-                    <p className={`text-[9px] ${isDark ? 'text-white/40' : 'text-gray-400'}`}>{room.capacityLabel}</p>
-                  </div>
-                </div>
-                <p className={`text-[8px] font-bold uppercase tracking-widest mb-1 ${isDark ? 'text-white/30' : 'text-gray-400'}`}>Today's Slots</p>
-                <div className="space-y-1 flex-1">
-                  {TIME_SLOTS.map(slot => {
-                    const parsed = parseTimeSlot(slot, today)
-                    const isPast = parsed ? Date.now() > parsed.endMs : false
-                    const isBooked = (allBookings || []).some(b =>
-                      b.room_id === room.id &&
-                      b.booking_date === today &&
-                      b.time === slot &&
-                      ['Pending', 'Confirmed', 'Checked-In', 'Active'].includes(b.status)
-                    )
-                    return (
-                      <div key={slot} className="flex items-center justify-between px-1 py-0.5">
-                        <span className={`text-[9px] font-semibold ${isDark ? 'text-white/60' : 'text-gray-600'}`}>
-                          {fmtSlotShort(slot)}
+
+                  <p className={`text-[9px] font-bold uppercase tracking-wider mb-1.5 ${isDark ? 'text-white/35' : 'text-gray-400'}`}>{selectedDayLabel}</p>
+
+                  <div className={`divide-y ${isDark ? 'divide-white/[0.06]' : 'divide-gray-100'}`}>
+                    {timeline.map((item, idx) => (
+                      <div key={idx} className="flex items-center justify-between py-1.5 gap-2">
+                        <span className={`text-[11px] font-medium truncate ${isDark ? 'text-white/75' : 'text-gray-700'}`}>
+                          {item.label}
                         </span>
-                        <span className={`text-[8px] font-bold px-2 py-0.5 rounded-full ${
-                          isPast
-                            ? isDark ? 'bg-white/10 text-white/40' : 'bg-gray-100 text-gray-500'
-                            : isBooked
-                              ? 'bg-red-500/20 text-red-400'
-                              : isDark ? 'bg-emerald-500/20 text-emerald-400' : 'bg-emerald-100 text-emerald-700'
+                        <span className={`text-[10px] font-semibold flex-shrink-0 ${
+                          item.type === 'booked'
+                            ? isDark ? 'text-red-400' : 'text-red-600'
+                            : isDark ? 'text-emerald-400' : 'text-emerald-700'
                         }`}>
-                          {isPast ? 'Past' : isBooked ? 'Booked' : 'Available'}
+                          {item.type === 'booked' ? 'Reserved' : 'Available'}
                         </span>
                       </div>
-                    )
-                  })}
+                    ))}
+                  </div>
                 </div>
+
                 <button onClick={e => { e.stopPropagation(); setView('reserve') }}
-                  className={`mt-2 w-full text-[11px] font-bold border rounded-xl py-1.5 transition-all ${
+                  className={`mt-3 w-full text-xs font-semibold border rounded-xl py-2 transition-all ${
                     isDark
-                      ? 'text-[#262367] border-[#262367]/40 hover:bg-[#262367] hover:text-white hover:border-[#262367]'
-                      : 'text-[#262367] border-[#262367]/20 hover:bg-[#262367] hover:text-white hover:border-[#262367]'
+                      ? 'text-white/80 border-white/15 hover:bg-white/10 hover:text-white'
+                      : 'text-[#262367] border-gray-200 hover:bg-[#262367] hover:text-white hover:border-[#262367]'
                   }`}>
                   Reserve
                 </button>
@@ -1989,9 +2749,26 @@ function Reserve({
   const [submittingLocal, setSubmittingLocal] = useState(false)
   const [selectedRoom, setSelectedRoom] = useState(rooms[0]?.id || '')
   const [selectedDate, setSelectedDate] = useState(localISO(new Date()))
-  const [selectedTime, setSelectedTime] = useState(timeSlots[1] || timeSlots[0] || '')
+  const [startTime24, setStartTime24] = useState('09:00')
+  const [endTime24, setEndTime24] = useState('11:00')
   const [purpose, setPurpose] = useState('')
   const [groupSize, setGroupSize] = useState(1)
+
+  const startMin = time24ToMinutes(startTime24)
+  const endMin = time24ToMinutes(endTime24)
+  const timeValidation = useMemo(() => validateOpenTimeBooking({
+    startMin,
+    endMin,
+    dateStr: selectedDate,
+    roomId: selectedRoom,
+    allBookings,
+  }), [startMin, endMin, selectedDate, selectedRoom, allBookings])
+  const selectedTime = timeValidation.valid ? timeValidation.formattedTime : (startMin !== null && endMin !== null && endMin > startMin ? formatTimeRange(startMin, endMin) : '')
+  const roomDayBookings = useMemo(
+    () => getActiveBookingsForRoomDate(allBookings, selectedRoom, selectedDate),
+    [allBookings, selectedRoom, selectedDate]
+  )
+  const roomFreeIntervals = useMemo(() => getRoomFreeIntervals(roomDayBookings), [roomDayBookings])
 
   function advance(n) { setStep(s => Math.max(s, n)) }
 
@@ -2025,7 +2802,7 @@ function Reserve({
   }
 
   return (
-    <div className="p-6 max-w-5xl mx-auto">
+    <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto">
 
       {/* ── Progress Steps ── */}
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm px-8 py-4 mb-5">
@@ -2097,11 +2874,10 @@ function Reserve({
                 <Building2 size={11} /> Select Facility
               </p>
             </div>
-            <div className="p-4 grid grid-cols-2 gap-3">
+            <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
               {rooms.map(r => {
-                const ACTIVE_STATUSES = ['Pending', 'Confirmed', 'Checked-In', 'Active']
-                const roomBookings = allBookings.filter(b => b.room_id === r.id && b.booking_date === selectedDate && ACTIVE_STATUSES.includes(b.status))
-                const isFullyBooked = roomBookings.length >= timeSlots.length
+                const roomBookings = getActiveBookingsForRoomDate(allBookings, r.id, selectedDate)
+                const isFullyBooked = getRoomFreeIntervals(roomBookings).length === 0
                 const sel = r.id === selectedRoom
                 const isCollab = r.id.startsWith('collab')
                 return (
@@ -2155,97 +2931,147 @@ function Reserve({
             </div>
           </div>
 
-          {/* Step 3 – Time Slot */}
+          {/* Step 3 – Open Time Selection (2 hrs max) */}
           <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
             <div className={`flex items-center gap-2.5 px-5 py-3.5 border-b ${isDark ? 'border-white/[0.05]' : 'border-gray-100/60'}`}>
-              <StepBadge n={3} step={step} />
+              <StepBadge n={3} step={step} done={timeValidation.valid} />
               <p className="text-xs font-bold text-gray-600 uppercase tracking-widest flex items-center gap-1.5">
-                <Clock size={11} /> Select Time Slot
+                <Clock size={11} /> Enter Time (2 hrs max)
               </p>
-              <span className="ml-auto text-[10px] text-gray-400 font-medium">Sessions run 8:00 AM – 4:00 PM</span>
+              <span className="ml-auto text-[10px] text-gray-400 font-medium">Open 8:00 AM – 4:00 PM · +2 hrs renewal</span>
             </div>
-            <div className="p-4 grid grid-cols-4 gap-2.5">
-              {timeSlots.map(t => {
-                const [start, end] = t.split(' – ')
-                const activeBooking = allBookings.find(b =>
-                  b.room_id === selectedRoom &&
-                  b.booking_date === selectedDate &&
-                  b.time === t &&
-                  ['Pending', 'Confirmed', 'Checked-In', 'Active'].includes(b.status)
-                )
-                const isOwnBooking = activeBooking && activeBooking.student_id === profile?.student_id
-                const isOtherBooking = activeBooking && activeBooking.student_id !== profile?.student_id
-                const sel = selectedTime === t
+            <div className="p-4 space-y-4">
+              {/* Time Inputs */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="open-start-time" className="block text-xs font-semibold text-gray-600 mb-1.5">
+                    Start Time <span className="text-red-400">*</span>
+                  </label>
+                  <input
+                    id="open-start-time"
+                    type="time"
+                    min="08:00"
+                    max="15:30"
+                    value={startTime24}
+                    onChange={e => {
+                      const val = e.target.value
+                      setStartTime24(val)
+                      const sm = time24ToMinutes(val)
+                      if (sm !== null) {
+                        const em = time24ToMinutes(endTime24)
+                        if (em === null || em <= sm || em - sm > MAX_BOOKING_MINS) {
+                          setEndTime24(minutesToTime24(Math.min(sm + MAX_BOOKING_MINS, OPERATING_END_MIN)))
+                        }
+                      }
+                      advance(4)
+                    }}
+                    required
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#262367]/20 focus:border-[#262367] focus:bg-white transition"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="open-end-time" className="block text-xs font-semibold text-gray-600 mb-1.5">
+                    End Time <span className="text-gray-400 font-normal">(max 2 hrs from start)</span>
+                  </label>
+                  <input
+                    id="open-end-time"
+                    type="time"
+                    min={startTime24 || '08:30'}
+                    max="16:00"
+                    value={endTime24}
+                    onChange={e => { setEndTime24(e.target.value); advance(4) }}
+                    required
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#262367]/20 focus:border-[#262367] focus:bg-white transition"
+                  />
+                </div>
+              </div>
 
-                // Past-time check — slot is past if the END time has passed (same-day only)
-                let isPast = false
-                if (selectedDate) {
-                  const today = localISO(new Date())
-                  if (selectedDate === today) {
-                    const m = end.match(/(\d+):(\d+)\s*(AM|PM)/i)
-                    if (m) {
-                      let h = parseInt(m[1], 10); const mm = parseInt(m[2], 10)
-                      const period = m[3].toUpperCase()
-                      if (period === 'PM' && h !== 12) h += 12
-                      if (period === 'AM' && h === 12) h = 0
+              {/* Quick duration shortcuts from chosen start time */}
+              {startMin !== null && startMin >= OPERATING_START_MIN && startMin < OPERATING_END_MIN && (
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[11px] font-semibold text-gray-400">Quick duration:</span>
+                  {[30, 60, 90, 120].map(mins => {
+                    const targetEnd = startMin + mins
+                    const disabled = targetEnd > OPERATING_END_MIN
+                    const active = endMin === targetEnd
+                    return (
+                      <button
+                        key={mins}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => { setEndTime24(minutesToTime24(targetEnd)); advance(4) }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                          disabled
+                            ? 'opacity-40 cursor-not-allowed border-gray-200 text-gray-400'
+                            : active
+                              ? 'bg-[#262367] text-white border-[#262367]'
+                              : 'bg-gray-50 text-gray-600 border-gray-200 hover:border-[#262367]/40'
+                        }`}
+                      >
+                        {formatDurationLabel(mins)}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
 
-                      // Using manual parsing to match Session.jsx's timezone-safe approach
-                      const [y, mon, dd] = selectedDate.split('-').map(Number)
-                      const slotEnd = new Date(y, mon - 1, dd)
-                      slotEnd.setHours(h, mm, 0, 0)
-                      if (slotEnd.getTime() < Date.now()) isPast = true
-                    }
-                  } else if (selectedDate < today) {
-                    isPast = true
-                  }
-                }
+              {/* Validation feedback */}
+              {timeValidation.valid ? (
+                <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold">
+                  <CheckCircle2 size={14} className="flex-shrink-0" />
+                  <span>
+                    Available: <strong>{timeValidation.formattedTime}</strong> ({formatDurationLabel(timeValidation.durationMins)})
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-red-600 text-xs font-semibold">
+                  <AlertCircle size={14} className="flex-shrink-0" />
+                  <span>{timeValidation.error}</span>
+                </div>
+              )}
 
-                let btnClasses = ""
-                let badgeText = "2 hrs"
-                let badgeClasses = ""
-                let isDisabled = false
-
-                if (isOwnBooking) {
-                  isDisabled = true
-                  btnClasses = isDark ? "border-blue-400/30 bg-blue-500/10 text-blue-300 cursor-not-allowed" : "border-blue-200 bg-blue-50/40 text-blue-800 cursor-not-allowed"
-                  badgeText = "Your Booking"
-                  badgeClasses = isDark ? "bg-blue-400/20 text-blue-300 font-bold" : "bg-blue-100 text-blue-700 font-bold"
-                } else if (isOtherBooking) {
-                  isDisabled = true
-                  btnClasses = isDark ? "border-red-400/20 bg-red-500/10 text-white/40 cursor-not-allowed" : "border-red-200 bg-red-50/30 text-gray-500 cursor-not-allowed"
-                  badgeText = "Reserved"
-                  badgeClasses = isDark ? "bg-red-500/20 text-red-400 border border-red-400/20 font-bold" : "bg-red-100 text-red-600 border border-red-200 font-bold"
-                } else if (isPast) {
-                  isDisabled = true
-                  btnClasses = isDark ? "border-white/5 bg-white/5 text-white/25 cursor-not-allowed opacity-60" : "border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed opacity-60"
-                  badgeText = "Past"
-                  badgeClasses = isDark ? "bg-white/10 text-white/40 font-bold" : "bg-gray-300 text-gray-600 font-bold"
-                } else {
-                  isDisabled = false
-                  if (sel) {
-                    btnClasses = "bg-[#262367] border-[#262367] text-white shadow-lg shadow-[#262367]/20"
-                    badgeText = "Available"
-                    badgeClasses = "bg-white/20 text-white font-bold"
-                  } else {
-                    btnClasses = isDark ? "border-white/10 bg-white/5 text-white hover:border-white/20 hover:bg-white/10" : "border-gray-200 bg-gray-50 text-gray-800 hover:border-[#262367]/30 hover:bg-white hover:shadow-sm"
-                    badgeText = "2 hrs"
-                    badgeClasses = isDark ? "bg-white/15 text-white/70 font-semibold" : "bg-gray-200 text-gray-500 font-semibold"
-                  }
-                }
-
-                return (
-                  <button key={t} type="button" disabled={isDisabled}
-                    onClick={() => { setSelectedTime(t); advance(4) }}
-                    className={`flex flex-col items-center py-4 px-2 rounded-xl border-2 transition-all duration-150 flex-1 min-w-[120px] ${btnClasses}`}>
-                    <span className={`text-xs font-extrabold ${sel ? 'text-white' : isDark ? 'text-white/90' : 'text-gray-800'}`}>{start}</span>
-                    <div className={`w-4 h-px my-1.5 ${sel ? 'bg-white/30' : isDark ? 'bg-white/20' : 'bg-gray-300'}`} />
-                    <span className={`text-[10px] ${sel ? 'text-white/60' : isDark ? 'text-white/40' : 'text-gray-400'}`}>{end}</span>
-                    <span className={`text-[9px] mt-2 font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${badgeClasses}`}>
-                      {badgeText}
-                    </span>
-                  </button>
-                )
-              })}
+              {/* Existing reservations & open windows for this room & date */}
+              <div className="pt-2 border-t border-gray-100 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-1.5">
+                    Reserved Today ({roomDayBookings.length})
+                  </p>
+                  {roomDayBookings.length === 0 ? (
+                    <p className="text-xs text-gray-400 italic">No reservations yet for this room.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {roomDayBookings.map((b, idx) => (
+                        <span
+                          key={b.id || idx}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-50 border border-red-200 text-red-600 text-[11px] font-semibold"
+                        >
+                          {b.time}
+                          {b.source === 'walk-in' && <span className="text-[9px] uppercase font-bold opacity-80">· Walk-in</span>}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-1.5">
+                    Available Windows
+                  </p>
+                  {roomFreeIntervals.length === 0 ? (
+                    <p className="text-xs text-red-500 font-semibold">Fully occupied</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {roomFreeIntervals.map((iv, idx) => (
+                        <span
+                          key={idx}
+                          className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold"
+                        >
+                          {iv.label}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -2278,7 +3104,7 @@ function Reserve({
         </div>
 
         {/* ── Summary sidebar ── */}
-        <div className="w-full lg:w-68 flex-shrink-0" style={{ width: '268px' }}>
+        <div className="w-full lg:w-72 flex-shrink-0">
           <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden sticky top-24">
             {/* Header */}
             <div className="px-5 py-4 bg-[#262367] text-white">
@@ -2290,7 +3116,7 @@ function Reserve({
               {[
                 { label: 'Date', value: selectedDate ? new Date(selectedDate + 'T00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—' },
                 { label: 'Time', value: selectedTime || '—' },
-                { label: 'Duration', value: '2 hours' },
+                { label: 'Duration', value: timeValidation.valid ? formatDurationLabel(timeValidation.durationMins) : 'Invalid' },
                 { label: 'Purpose', value: purpose || '—' },
                 { label: 'Group Size', value: groupSize },
               ].map(({ label, value }) => (
@@ -2369,13 +3195,29 @@ function CancelCountdown({ msLeft }) {
   )
 }
 
-function Reservations({ bookings, setView, statusStyles, onDelete, onCancel, now, onReceipt }) {
+function Reservations({ bookings, allBookings = [], setView, statusStyles, onDelete, onCancel, onRequestRenewal, now, onReceipt }) {
   const { theme } = useTheme()
   const isDark = theme === 'dark'
   const cancellable = ['Pending', 'Confirmed']
+  const [renewModal, setRenewModal] = useState(null) // { booking, addMins, submitting, error, success }
+
+  const openRenewModal = (booking) => {
+    setRenewModal({ booking, addMins: 60, submitting: false, error: '', success: '' })
+  }
+
+  const submitRenewal = async () => {
+    if (!renewModal || !onRequestRenewal) return
+    setRenewModal(prev => ({ ...prev, submitting: true, error: '', success: '' }))
+    const res = await onRequestRenewal(renewModal.booking, renewModal.addMins)
+    if (res?.error) {
+      setRenewModal(prev => ({ ...prev, submitting: false, error: res.error }))
+    } else {
+      setRenewModal(null)
+    }
+  }
 
   if (bookings.length === 0) return (
-    <div className="p-8 max-w-5xl mx-auto">
+    <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto">
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-16 text-center">
         <div className="w-14 h-14 rounded-2xl bg-[#262367]/5 flex items-center justify-center mx-auto mb-4">
           <ClipboardList className="w-7 h-7 text-[#262367]/30" />
@@ -2391,7 +3233,7 @@ function Reservations({ bookings, setView, statusStyles, onDelete, onCancel, now
   )
 
   return (
-    <div className="p-8 max-w-6xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto space-y-5 sm:space-y-6">
       {/* ── Bookings table ── */}
       {bookings.length > 0 && (
         <div>
@@ -2413,6 +3255,7 @@ function Reservations({ bookings, setView, statusStyles, onDelete, onCancel, now
           </div>
 
           <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-gray-50 border-b border-gray-100">
                 <tr>
@@ -2430,7 +3273,24 @@ function Reservations({ bookings, setView, statusStyles, onDelete, onCancel, now
                       <td className="px-3 py-4 font-mono text-xs font-bold text-[#262367]">{b.id}</td>
                       <td className={`px-3 py-4 font-medium text-xs ${isDark ? 'text-white' : 'text-gray-900'}`}>{b.room_name || b.facility}</td>
                       <td className={`px-3 py-4 text-xs whitespace-nowrap ${isDark ? 'text-white/50' : 'text-gray-500'}`}>{b.date || b.booking_date}</td>
-                      <td className={`px-3 py-4 text-xs whitespace-nowrap ${isDark ? 'text-white/50' : 'text-gray-500'}`}>{b.time}</td>
+                      <td className={`px-3 py-4 text-xs whitespace-nowrap ${isDark ? 'text-white/50' : 'text-gray-500'}`}>
+                        <div>{b.time}</div>
+                        {b.renewed && (
+                          <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                            Renewed
+                          </span>
+                        )}
+                        {b.renewal_status === 'Pending' && (
+                          <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">
+                            Renewal Pending ({b.renewal_requested_end || '+2h'})
+                          </span>
+                        )}
+                        {b.renewal_status === 'Rejected' && !b.renewed && (
+                          <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-red-50 text-red-600 border border-red-200 text-[10px] font-bold">
+                            Renewal Declined
+                          </span>
+                        )}
+                      </td>
                       <td className="px-3 py-4">
                         <span className={`inline-block whitespace-nowrap px-2.5 py-1 rounded-lg text-xs font-bold ${statusStyles[b.status] || 'bg-gray-100 text-gray-600 border border-gray-200'}`}>
                           {b.status}
@@ -2455,6 +3315,15 @@ function Reservations({ bookings, setView, statusStyles, onDelete, onCancel, now
                       </td>
                       <td className="px-3 py-4">
                         <div className="flex items-center gap-1.5 flex-nowrap">
+                          {['Confirmed', 'Checked-In', 'Active'].includes(b.status) && !b.renewed && b.renewal_status !== 'Pending' && (
+                            <button
+                              onClick={() => openRenewModal(b)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 text-xs font-semibold hover:bg-amber-100 transition whitespace-nowrap"
+                              title="Apply for 1-time renewal (up to +2 hrs, requires admin approval)"
+                            >
+                              <RefreshCw size={11} /> Renew
+                            </button>
+                          )}
                           {['Confirmed', 'Checked-In', 'Active'].includes(b.status) && (
                             <button
                               onClick={() => onReceipt(b)}
@@ -2485,9 +3354,116 @@ function Reservations({ bookings, setView, statusStyles, onDelete, onCancel, now
                 })}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
+
+      {/* 1-Time Renewal Application Modal (requires Admin approval) */}
+      {renewModal && (() => {
+        const preview = validateRenewalRequest({
+          booking: renewModal.booking,
+          addMins: renewModal.addMins,
+          allBookings,
+        })
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}>
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-gray-100">
+              <div className="px-6 py-4 bg-[#262367] text-white flex items-center justify-between">
+                <div>
+                  <h3 className="font-bold text-base">Apply for 1-Time Renewal</h3>
+                  <p className="text-[11px] text-white/60 mt-0.5">Up to 2 additional hours · Subject to admin approval</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRenewModal(null)}
+                  className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="p-6 space-y-4">
+                <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-100 text-xs space-y-1">
+                  <div className="flex justify-between">
+                    <span className="text-gray-400">Facility</span>
+                    <span className="font-bold text-gray-800">{renewModal.booking.room_name || renewModal.booking.facility}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-400">Date</span>
+                    <span className="font-semibold text-gray-700">{renewModal.booking.date || renewModal.booking.booking_date}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-400">Current Time</span>
+                    <span className="font-semibold text-gray-700">{renewModal.booking.time}</span>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-600 uppercase tracking-wider mb-2">
+                    Extension Duration (Max 2 hours)
+                  </label>
+                  <div className="grid grid-cols-4 gap-2">
+                    {[30, 60, 90, 120].map(mins => {
+                      const active = renewModal.addMins === mins
+                      return (
+                        <button
+                          key={mins}
+                          type="button"
+                          onClick={() => setRenewModal(prev => ({ ...prev, addMins: mins, error: '' }))}
+                          className={`py-2.5 rounded-xl text-xs font-bold border transition ${
+                            active
+                              ? 'bg-[#262367] text-white border-[#262367] shadow-sm'
+                              : 'bg-gray-50 text-gray-700 border-gray-200 hover:border-[#262367]/40'
+                          }`}
+                        >
+                          +{formatDurationLabel(mins)}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                {preview.valid ? (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold flex items-center gap-2">
+                    <CheckCircle2 size={14} className="flex-shrink-0" />
+                    <span>New requested time: <strong>{preview.newTimeStr}</strong></span>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-600 text-xs font-semibold flex items-center gap-2">
+                    <AlertCircle size={14} className="flex-shrink-0" />
+                    <span>{preview.error}</span>
+                  </div>
+                )}
+
+                {renewModal.error && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-600 text-xs font-semibold">
+                    {renewModal.error}
+                  </div>
+                )}
+
+                <div className="flex gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setRenewModal(null)}
+                    disabled={renewModal.submitting}
+                    className="flex-1 py-2.5 rounded-xl border border-gray-200 text-xs font-bold text-gray-600 hover:bg-gray-50 transition"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={submitRenewal}
+                    disabled={!preview.valid || renewModal.submitting}
+                    className="flex-1 py-2.5 rounded-xl bg-[#262367] hover:bg-[#35318c] text-white text-xs font-bold transition disabled:opacity-40 flex items-center justify-center gap-1.5"
+                  >
+                    {renewModal.submitting ? 'Submitting…' : 'Submit for Approval'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
 
     </div>
   )
@@ -3304,7 +4280,7 @@ function StudentMail({ profile }) {
   return (
     <div className={`flex flex-col h-full ${isDark ? 'bg-transparent' : 'bg-white'}`}>
       {/* Header */}
-      <div className={`px-8 py-4 border-b flex items-center justify-between flex-shrink-0 ${isDark ? 'border-white/10' : 'border-gray-200'}`}>
+      <div className={`px-8 py-4 flex items-center justify-between flex-shrink-0 ${isDark ? 'border-white/10' : 'border-gray-200'}`}>
         <div className="flex items-center gap-3">
           <div className="flex gap-1">
             {[['inbox', 'Inbox', unreadCount], ['sent', 'Sent', sentMsgs.length]].map(([tab, label, count]) => (
@@ -4274,6 +5250,268 @@ function GuideAndRules() {
             </p>
           </div>
         </div>
+      </div>
+    </div>
+  )
+}
+
+// ─────────────────────────────────────────────────────────────
+// NOTIFICATIONS & ANNOUNCEMENTS VIEW (FULL TEXT INLINE VIEW)
+// ─────────────────────────────────────────────────────────────
+
+function NotificationsView({
+  notifications = [],
+  announcements = [],
+  readNotifIds = [],
+  onMarkRead,
+  onMarkAllRead,
+  onDismiss,
+  setView,
+  onCyberspace
+}) {
+  const { theme } = useTheme()
+  const isDark = theme === 'dark'
+  const [activeTab, setActiveTab] = useState('announcements') // 'announcements' | 'activities'
+
+  function fmt(ts) {
+    if (!ts) return '—'
+    const d = new Date(ts.seconds ? ts.seconds * 1000 : (typeof ts === 'number' ? ts : new Date(ts).getTime()))
+    if (isNaN(d.getTime())) return '—'
+    const now = new Date()
+    if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+  }
+
+  // Activity updates (mails, notices, cyberspace, reservations)
+  const activityNotifs = useMemo(() => {
+    return notifications.filter(n => n.category !== 'announcement')
+  }, [notifications])
+
+  // Normalized campus announcements (admin announcements only)
+  const announcementItems = useMemo(() => {
+    return announcements.map(a => ({
+      id: a.id?.startsWith('a-') ? a.id : `a-${a.id}`,
+      rawId: a.id,
+      category: 'announcement',
+      title: a.title || 'Campus Announcement',
+      message: a.content || a.message || '',
+      author: a.author || 'LCspace Administration',
+      created_at: a.created_at,
+      time: fmt(a.created_at)
+    }))
+  }, [announcements])
+
+  const unreadAnnouncements = announcementItems.filter(a => !readNotifIds.includes(a.id) && !readNotifIds.includes(a.rawId)).length
+  const unreadActivities = activityNotifs.filter(n => !readNotifIds.includes(n.id)).length
+  const currentTabUnread = activeTab === 'announcements' ? unreadAnnouncements : unreadActivities
+
+  const tabItems = activeTab === 'announcements' ? announcementItems : activityNotifs
+
+  return (
+    <div className={`flex flex-col h-full ${isDark ? 'bg-transparent' : 'bg-white'}`}>
+      {/* Header matching StudentMail */}
+      <div className={`px-8 py-4 flex items-center justify-between flex-shrink-0 ${isDark ? 'border-white/10' : 'border-gray-200'}`}>
+        <div className="flex items-center gap-3">
+          <div className="flex gap-1">
+            {[
+              ['announcements', 'Campus Announcements', unreadAnnouncements],
+              ['activities', 'Activity Updates', unreadActivities]
+            ].map(([tab, label, count]) => (
+              <button
+                key={tab}
+                onClick={() => setActiveTab(tab)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
+                  activeTab === tab
+                    ? 'bg-[#262367] text-white'
+                    : isDark ? 'text-white/50 hover:bg-white/10' : 'text-gray-500 hover:bg-gray-100'
+                }`}
+              >
+                {label}
+                {count > 0 && (
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                    activeTab === tab
+                      ? 'bg-white/20 text-white'
+                      : isDark ? 'bg-white/10 text-white/60' : 'bg-gray-200 text-gray-600'
+                  }`}>
+                    {count}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {currentTabUnread > 0 && onMarkAllRead && (
+          <button
+            onClick={onMarkAllRead}
+            className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition flex items-center gap-1.5 ${
+              isDark
+                ? 'border-white/15 text-white/70 hover:text-white hover:bg-white/10'
+                : 'border-gray-200 text-gray-600 hover:text-gray-900 hover:bg-gray-50'
+            }`}
+          >
+            <Check size={12} /> Mark all read
+          </button>
+        )}
+      </div>
+
+      {/* Full-width list showing all full text without truncation */}
+      <div className="flex-1 overflow-y-auto">
+        {tabItems.length === 0 ? (
+          <div className="flex flex-col items-center justify-center h-64 text-center px-8">
+            {activeTab === 'announcements' ? (
+              <>
+                <Megaphone className="w-9 h-9 text-gray-300 mb-3" />
+                <p className="text-sm font-medium text-gray-600">No campus announcements yet</p>
+                <p className="text-xs text-gray-400 mt-1">Official announcements from administration will appear here.</p>
+              </>
+            ) : (
+              <>
+                <Bell className="w-9 h-9 text-gray-300 mb-3" />
+                <p className="text-sm font-medium text-gray-600">No activity updates yet</p>
+                <p className="text-xs text-gray-400 mt-1">Activity notices, cyberspace alerts, and bookings will appear here.</p>
+              </>
+            )}
+          </div>
+        ) : (
+          <div className={`divide-y ${isDark ? 'divide-white/[0.06]' : 'divide-gray-100'}`}>
+            {tabItems.map(item => {
+              const isRead = readNotifIds.includes(item.id) || (item.rawId && readNotifIds.includes(item.rawId))
+              const isAnnounce = item.category === 'announcement'
+              const isMail = item.category === 'mail'
+              const isCyber = item.category === 'cyberspace'
+              const isBooking = item.category === 'booking'
+
+              return (
+                <div
+                  key={item.id}
+                  className={`group relative w-full px-8 py-4 transition ${
+                    isDark ? 'hover:bg-white/5' : 'hover:bg-gray-50'
+                  }`}
+                >
+                  <div className="flex items-start gap-3">
+                    {/* Icon */}
+                    <div className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5 ${
+                      isAnnounce
+                        ? 'bg-[#F5C900]/20'
+                        : isMail
+                        ? 'bg-[#262367]/10'
+                        : isCyber
+                        ? 'bg-purple-50'
+                        : 'bg-green-50'
+                    }`}>
+                      {isAnnounce ? (
+                        <Sparkles size={14} className="text-[#b8930a]" />
+                      ) : isMail ? (
+                        <Mail size={14} className="text-[#262367]" />
+                      ) : isCyber ? (
+                        <Monitor size={14} className="text-purple-600" />
+                      ) : (
+                        <CalendarClock size={14} className="text-green-600" />
+                      )}
+                    </div>
+
+                    {/* Content */}
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className={`text-sm flex items-center ${
+                          !isRead
+                            ? isDark ? 'font-extrabold text-white' : 'font-extrabold text-gray-900'
+                            : isDark ? 'font-semibold text-white/70' : 'font-semibold text-gray-800'
+                        }`}>
+                          {!isRead && (
+                            <span className="inline-block w-2 h-2 rounded-full bg-[#262367] mr-1.5 flex-shrink-0" />
+                          )}
+                          {item.title}
+                        </span>
+                        <span className="text-[11px] text-gray-400 flex-shrink-0">{item.time || fmt(item.created_at)}</span>
+                      </div>
+
+                      {/* Full message text */}
+                      <p className={`text-xs ${isDark ? 'text-white/60' : 'text-gray-500'} leading-relaxed whitespace-pre-line`}>
+                        {item.message}
+                      </p>
+
+                      <div className="mt-2 flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {isAnnounce && (
+                            <span className="text-[11px] text-gray-400">
+                              Posted by {item.author || 'LCspace Administration'}
+                            </span>
+                          )}
+                          {isMail && (
+                            <span className="inline-flex text-[10px] font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                              Direct Notice
+                            </span>
+                          )}
+                          {isCyber && (
+                            <span className="inline-flex text-[10px] font-semibold text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200">
+                              Cyberspace
+                            </span>
+                          )}
+                          {isBooking && (
+                            <span className="inline-flex text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                              Reservation
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Action buttons if applicable */}
+                        <div className="flex items-center gap-2">
+                          {isMail && (
+                            <button
+                              onClick={() => setView('mail')}
+                              className="text-xs text-[#262367] hover:text-white hover:bg-[#262367] border border-[#262367]/30 hover:border-[#262367] rounded-lg px-2.5 py-1 transition flex items-center gap-1 font-medium"
+                            >
+                              <Mail size={11} /> Open Mailbox
+                            </button>
+                          )}
+                          {isCyber && (
+                            <button
+                              onClick={onCyberspace}
+                              className="text-xs bg-[#262367] text-white hover:bg-[#35318c] rounded-lg px-2.5 py-1 transition flex items-center gap-1 font-medium"
+                            >
+                              <Monitor size={11} /> Open Cyberspace
+                            </button>
+                          )}
+                          {isBooking && (
+                            <button
+                              onClick={() => setView('bookings')}
+                              className="text-xs bg-[#262367] text-white hover:bg-[#35318c] rounded-lg px-2.5 py-1 transition flex items-center gap-1 font-medium"
+                            >
+                              <Calendar size={11} /> View Reservation
+                            </button>
+                          )}
+                          {!isRead && onMarkRead && (
+                            <button
+                              onClick={() => {
+                                onMarkRead(item.id)
+                                if (item.rawId) onMarkRead(item.rawId)
+                              }}
+                              className="text-[11px] text-gray-400 hover:text-gray-700 px-2 py-1 rounded transition"
+                              title="Mark as read"
+                            >
+                              <Check size={12} className="inline mr-1" /> Mark read
+                            </button>
+                          )}
+                          {onDismiss && !isAnnounce && (
+                            <button
+                              onClick={() => onDismiss(item.id)}
+                              className="opacity-0 group-hover:opacity-100 transition p-1 rounded hover:bg-red-50 text-gray-400 hover:text-red-500"
+                              title="Dismiss"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
       </div>
     </div>
   )

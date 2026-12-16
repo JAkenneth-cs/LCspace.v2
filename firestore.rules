@@ -86,6 +86,16 @@ service cloud.firestore {
           (resource.data.status == 'Pending' || resource.data.status == 'Confirmed') &&
           request.resource.data.status == 'Cancelled' &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelled_at'])) ||
+        // Student can submit a 1-time renewal request (requires admin approval)
+        (isAuth() &&
+          resource.data.user_id == request.auth.uid &&
+          (resource.data.status == 'Confirmed' || resource.data.status == 'Checked-In' || resource.data.status == 'Active') &&
+          resource.data.renewed != true &&
+          request.resource.data.renewal_status == 'Pending' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'renewal_status', 'renewal_requested_time', 'renewal_requested_end',
+            'renewal_duration_mins', 'renewal_requested_at'
+          ])) ||
         // Student can soft-delete (hide from their own list) — admin still sees the record
         (isAuth() &&
           resource.data.user_id == request.auth.uid &&
@@ -162,6 +172,12 @@ service cloud.firestore {
           onlyFields([
             'subject', 'message', 'sender_uid', 'sender_name', 'sender_student_id',
             'recipient_id', 'recipient_uid', 'type', 'direction', 'created_at'
+          ])) ||
+        (isAuth() &&
+          request.resource.data.type == 'welcome' &&
+          request.resource.data.recipient_uid == request.auth.uid &&
+          onlyFields([
+            'subject', 'message', 'sender_uid', 'recipient_id', 'recipient_uid', 'type', 'created_at'
           ])) ||
         (isAuth() &&
           request.resource.data.type == 'session_invite' &&
@@ -243,6 +259,12 @@ service cloud.firestore {
     // Per-booking plaintext access codes — staff eyes only.
     // Students receive their code verbally from the admin desk.
     match /cyberspace_tokens/{bookingId} {
+      allow read, write: if isStaff();
+    }
+
+    // ── /csv_data/{id} ───────────────────────────────────────
+    // Student registry imported from CSV records.
+    match /csv_data/{id} {
       allow read, write: if isStaff();
     }
 

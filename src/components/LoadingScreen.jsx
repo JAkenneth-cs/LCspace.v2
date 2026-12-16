@@ -1,62 +1,49 @@
-// Skeleton pulse block helper
-function Sk({ className = '' }) {
-  return <div className={`animate-pulse rounded-lg bg-white/10 ${className}`} />
-}
-function SkL({ className = '' }) {
-  return <div className={`animate-pulse rounded-md bg-gray-200 ${className}`} />
-}
+// Modern Shimmer / Skeletal loader primitives with dark & light theme support
 
-function SidebarSkeleton({ isAdmin }) {
+export function Shimmer({ className = '', rounded = 'rounded-xl' }) {
   return (
-    <aside className="w-64 bg-[#262367] text-white flex flex-col fixed inset-y-0 left-0 z-30 border-r border-white/10">
-      {/* Brand */}
-      <div className="h-[60px] px-5 flex items-center gap-3 border-b border-white/10">
-        <div className="w-8 h-8 rounded-full bg-white/10 animate-pulse" />
-        <div className="space-y-1.5">
-          <Sk className="h-3 w-20" />
-          <Sk className="h-2 w-28" />
-        </div>
-      </div>
+    <div
+      className={`relative overflow-hidden bg-slate-200/70 dark:bg-white/10 ${rounded} ${className}`}
+    >
+      <div
+        className="absolute inset-0 -translate-x-full animate-[shimmer_1.8s_infinite] bg-gradient-to-r from-transparent via-white/50 dark:via-white/15 to-transparent"
+        style={{
+          backgroundImage:
+            'linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.6) 50%, rgba(255,255,255,0) 100%)',
+        }}
+      />
+    </div>
+  )
+}
 
-      {/* Nav items */}
-      <div className="flex-1 px-3 py-5 space-y-1">
-        {[...Array(isAdmin ? 7 : 6)].map((_, i) => (
-          <div key={i} className="flex items-center gap-3 px-3 py-2.5 rounded-xl">
-            <Sk className="w-4 h-4 rounded" />
-            <Sk className="h-3 rounded" style={{ width: `${52 + (i * 11) % 36}%` }} />
-          </div>
-        ))}
-      </div>
+function SkL({ className = '' }) {
+  return <Shimmer className={className} rounded="rounded-lg" />
+}
 
-      {/* Footer */}
-      <div className="px-3 py-4 border-t border-white/10">
-        <div className="flex items-center gap-3 px-3 py-2.5">
-          <Sk className="w-4 h-4 rounded" />
-          <Sk className="h-3 w-14" />
-        </div>
-      </div>
-    </aside>
+function Sk({ className = '', style = {} }) {
+  return (
+    <div
+      style={style}
+      className={`relative overflow-hidden bg-white/10 rounded-lg ${className}`}
+    >
+      <div className="absolute inset-0 -translate-x-full animate-[shimmer_1.8s_infinite] bg-gradient-to-r from-transparent via-white/15 to-transparent" />
+    </div>
   )
 }
 
 function TopBarSkeleton() {
   return (
-    <header className="h-[60px] bg-white border-b border-gray-100 px-6 flex items-center justify-between sticky top-0 z-20">
-      <div className="space-y-1.5">
-        <SkL className="h-4 w-28" />
-        <SkL className="h-2.5 w-36" />
-      </div>
-      {/* Center welcome */}
-      <div className="hidden sm:flex flex-col items-center gap-1">
-        <SkL className="h-2 w-16" />
-        <SkL className="h-3.5 w-24" />
+    <header className="h-[64px] bg-white/80 dark:bg-[#0d0c1a]/85 backdrop-blur-xl border-b border-gray-100 dark:border-white/10 px-4 sm:px-8 flex items-center justify-between sticky top-0 z-20">
+      <div className="flex items-center gap-3">
+        <Shimmer className="w-8 h-8 rounded-full" />
+        <div className="space-y-1.5">
+          <Shimmer className="h-4 w-28 rounded-md" />
+          <Shimmer className="h-2.5 w-36 rounded-md" />
+        </div>
       </div>
       <div className="flex items-center gap-3">
-        <SkL className="w-9 h-9 rounded-full" />
-        <div className="hidden sm:flex flex-col gap-1 pl-3 border-l border-gray-100">
-          <SkL className="h-3 w-24" />
-          <SkL className="h-2 w-16" />
-        </div>
+        <Shimmer className="h-8 w-24 rounded-full hidden sm:block" />
+        <Shimmer className="w-9 h-9 rounded-full" />
       </div>
     </header>
   )
@@ -65,66 +52,59 @@ function TopBarSkeleton() {
 /* ── Overview skeleton ───────────────────────────────────────────── */
 function OverviewSkeleton() {
   return (
-    <div className="p-6 space-y-6">
-      {/* Hero banner */}
-      <div className="rounded-3xl overflow-hidden" style={{ height: 260 }}>
-        <SkL className="w-full h-full rounded-3xl" />
+    <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto space-y-6">
+      {/* Hero banner skeleton */}
+      <div className="rounded-2xl sm:rounded-3xl overflow-hidden h-[220px] sm:h-[230px] relative shadow-lg">
+        <Shimmer className="w-full h-full rounded-2xl sm:rounded-3xl !bg-[#1c1954]" />
       </div>
 
-      {/* 2-col grid: announcements + booking */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Announcements card */}
-        <div className="bg-[#262367] rounded-2xl p-5 space-y-4">
-          <div className="flex items-center gap-2">
-            <Sk className="w-4 h-4 rounded" />
-            <Sk className="h-3.5 w-28" />
+      {/* Announcements + booking banner card skeleton */}
+      <div className="rounded-2xl overflow-hidden h-24 sm:h-20 shadow-md">
+        <Shimmer className="w-full h-full rounded-2xl !bg-[#262367]/90" />
+      </div>
+
+      {/* Facility slots section */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="space-y-1.5">
+            <Shimmer className="h-4 w-36 rounded-md" />
+            <Shimmer className="h-2.5 w-24 rounded-md" />
           </div>
-          {[...Array(3)].map((_, i) => (
-            <div key={i} className="space-y-2 pb-3 border-b border-white/10 last:border-0 last:pb-0">
-              <Sk className="h-3 w-full" />
-              <Sk className="h-3 w-4/5" />
-              <Sk className="h-2.5 w-20" />
-            </div>
+          <Shimmer className="h-6 w-16 rounded-md" />
+        </div>
+
+        {/* Days selector pill tabs */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          {[...Array(5)].map((_, i) => (
+            <Shimmer key={i} className="h-9 w-20 rounded-xl flex-shrink-0" />
           ))}
         </div>
 
-        {/* Booking card */}
-        <div className="bg-white rounded-2xl border border-gray-100 p-5 space-y-4 shadow-sm">
-          <div className="flex items-center gap-2">
-            <SkL className="w-4 h-4 rounded" />
-            <SkL className="h-3.5 w-32" />
-          </div>
-          {[...Array(2)].map((_, i) => (
-            <div key={i} className="flex items-center gap-3 p-3 rounded-xl bg-gray-50">
-              <SkL className="w-10 h-10 rounded-xl" />
-              <div className="flex-1 space-y-1.5">
-                <SkL className="h-3 w-32" />
-                <SkL className="h-2.5 w-24" />
+        {/* Facilities cards grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[...Array(4)].map((_, i) => (
+            <div
+              key={i}
+              className="bg-white dark:bg-white/[0.04] rounded-2xl border border-gray-100 dark:border-white/10 p-4 space-y-3 shadow-sm"
+            >
+              <div className="flex items-center justify-between">
+                <div className="space-y-1.5">
+                  <Shimmer className="h-3.5 w-24 rounded-md" />
+                  <Shimmer className="h-2.5 w-16 rounded-md" />
+                </div>
+                <Shimmer className="w-8 h-8 rounded-xl" />
               </div>
-              <SkL className="h-5 w-16 rounded-full" />
+              <div className="space-y-2 pt-2">
+                {[...Array(4)].map((_, j) => (
+                  <div key={j} className="flex items-center justify-between py-1 border-t border-gray-50 dark:border-white/5">
+                    <Shimmer className="h-2.5 w-16 rounded" />
+                    <Shimmer className="h-4 w-12 rounded-full" />
+                  </div>
+                ))}
+              </div>
             </div>
           ))}
         </div>
-      </div>
-
-      {/* Facilities section header */}
-      <div className="space-y-1">
-        <SkL className="h-4 w-36" />
-        <SkL className="h-2.5 w-52" />
-      </div>
-
-      {/* Facilities grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        {[...Array(4)].map((_, i) => (
-          <div key={i} className="bg-white rounded-2xl border border-gray-100 p-4 space-y-3 shadow-sm">
-            <SkL className="w-9 h-9 rounded-xl" />
-            <div className="space-y-1.5">
-              <SkL className="h-3 w-20" />
-              <SkL className="h-2.5 w-12" />
-            </div>
-            <SkL className="h-8 w-full rounded-xl" />
-          </div>
-        ))}
       </div>
     </div>
   )
@@ -133,29 +113,28 @@ function OverviewSkeleton() {
 /* ── Book Facility skeleton ──────────────────────────────────────── */
 function BookingSkeleton() {
   return (
-    <div className="p-6 space-y-6 max-w-2xl mx-auto">
-      <div className="space-y-1">
-        <SkL className="h-5 w-40" />
-        <SkL className="h-3 w-64" />
+    <div className="p-4 sm:p-6 lg:p-8 max-w-4xl mx-auto space-y-6">
+      <div className="space-y-1.5">
+        <Shimmer className="h-6 w-44 rounded-md" />
+        <Shimmer className="h-3 w-64 rounded-md" />
       </div>
-      {/* Step indicator */}
-      <div className="flex items-center gap-2">
-        {[...Array(5)].map((_, i) => (
-          <div key={i} className="flex items-center gap-2">
-            <SkL className="w-7 h-7 rounded-full" />
-            {i < 4 && <SkL className="h-0.5 w-8 rounded" />}
-          </div>
-        ))}
-      </div>
-      {/* Form card */}
-      <div className="bg-white rounded-2xl border border-gray-100 p-6 shadow-sm space-y-5">
-        {[...Array(4)].map((_, i) => (
-          <div key={i} className="space-y-2">
-            <SkL className="h-3 w-24" />
-            <SkL className="h-11 w-full rounded-xl" />
-          </div>
-        ))}
-        <SkL className="h-11 w-full rounded-xl mt-2" />
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div className="md:col-span-2 space-y-4">
+          {[...Array(3)].map((_, i) => (
+            <div key={i} className="bg-white dark:bg-white/[0.04] rounded-2xl border border-gray-100 dark:border-white/10 p-5 space-y-3 shadow-sm">
+              <Shimmer className="h-4 w-32 rounded-md" />
+              <div className="grid grid-cols-2 gap-3">
+                <Shimmer className="h-12 rounded-xl" />
+                <Shimmer className="h-12 rounded-xl" />
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="bg-white dark:bg-white/[0.04] rounded-2xl border border-gray-100 dark:border-white/10 p-5 space-y-4 h-fit shadow-sm">
+          <Shimmer className="h-4 w-28 rounded-md" />
+          <Shimmer className="h-24 rounded-xl" />
+          <Shimmer className="h-10 rounded-xl" />
+        </div>
       </div>
     </div>
   )
@@ -164,28 +143,34 @@ function BookingSkeleton() {
 /* ── My Bookings skeleton ────────────────────────────────────────── */
 function MyBookingsSkeleton() {
   return (
-    <div className="p-6 space-y-5">
-      <div className="space-y-1">
-        <SkL className="h-5 w-32" />
-        <SkL className="h-3 w-52" />
+    <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto space-y-5">
+      <div className="space-y-1.5">
+        <Shimmer className="h-6 w-40 rounded-md" />
+        <Shimmer className="h-3 w-56 rounded-md" />
       </div>
-      {/* Filter tabs */}
       <div className="flex gap-2">
         {[...Array(4)].map((_, i) => (
-          <SkL key={i} className="h-8 w-20 rounded-full" />
+          <Shimmer key={i} className="h-8 w-24 rounded-full flex-shrink-0" />
         ))}
       </div>
-      {/* Booking cards */}
       <div className="space-y-3">
-        {[...Array(4)].map((_, i) => (
-          <div key={i} className="bg-white rounded-2xl border border-gray-100 p-4 shadow-sm flex items-center gap-4">
-            <SkL className="w-12 h-12 rounded-2xl" />
-            <div className="flex-1 space-y-2">
-              <SkL className="h-4 w-40" />
-              <SkL className="h-3 w-28" />
-              <SkL className="h-2.5 w-20" />
+        {[...Array(3)].map((_, i) => (
+          <div
+            key={i}
+            className="bg-white dark:bg-white/[0.04] rounded-2xl border border-gray-100 dark:border-white/10 p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
+          >
+            <div className="flex items-center gap-4">
+              <Shimmer className="w-12 h-12 rounded-2xl flex-shrink-0" />
+              <div className="space-y-2">
+                <Shimmer className="h-4 w-44 rounded-md" />
+                <Shimmer className="h-3 w-32 rounded-md" />
+                <Shimmer className="h-2.5 w-24 rounded-md" />
+              </div>
             </div>
-            <SkL className="h-6 w-20 rounded-full" />
+            <div className="flex items-center gap-2 self-end sm:self-center">
+              <Shimmer className="h-8 w-20 rounded-xl" />
+              <Shimmer className="h-8 w-20 rounded-xl" />
+            </div>
           </div>
         ))}
       </div>
@@ -196,26 +181,18 @@ function MyBookingsSkeleton() {
 /* ── Guide & Rules skeleton ──────────────────────────────────────── */
 function GuideSkeleton() {
   return (
-    <div className="p-6 space-y-6">
-      <div className="space-y-1">
-        <SkL className="h-6 w-40" />
-        <SkL className="h-3 w-72" />
+    <div className="p-4 sm:p-6 lg:p-8 max-w-4xl mx-auto space-y-4">
+      <div className="space-y-1.5 mb-6">
+        <Shimmer className="h-6 w-44 rounded-md" />
+        <Shimmer className="h-3 w-72 rounded-md" />
       </div>
-      {[...Array(3)].map((_, i) => (
-        <div key={i} className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm space-y-3">
+      {[...Array(5)].map((_, i) => (
+        <div key={i} className="bg-white dark:bg-white/[0.04] rounded-2xl border border-gray-100 dark:border-white/10 p-4 shadow-sm flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <SkL className="w-9 h-9 rounded-xl" />
-            <div className="space-y-1.5">
-              <SkL className="h-4 w-32" />
-              <SkL className="h-2.5 w-48" />
-            </div>
+            <Shimmer className="w-8 h-8 rounded-xl" />
+            <Shimmer className="h-3.5 w-48 rounded-md" />
           </div>
-          <div className="space-y-2 pt-2">
-            {[...Array(3)].map((_, j) => (
-              <SkL key={j} className="h-2.5 w-full" />
-            ))}
-            <SkL className="h-2.5 w-3/4" />
-          </div>
+          <Shimmer className="w-4 h-4 rounded-full" />
         </div>
       ))}
     </div>
@@ -225,34 +202,29 @@ function GuideSkeleton() {
 /* ── Generic content skeleton ────────────────────────────────────── */
 function GenericSkeleton() {
   return (
-    <div className="p-6 space-y-6">
-      <div className="space-y-1">
-        <SkL className="h-5 w-36" />
-        <SkL className="h-3 w-52" />
+    <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto space-y-6">
+      <div className="space-y-1.5">
+        <Shimmer className="h-6 w-44 rounded-md" />
+        <Shimmer className="h-3 w-60 rounded-md" />
       </div>
-      {[...Array(4)].map((_, i) => (
-        <div key={i} className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm space-y-3">
-          <div className="flex items-center gap-3">
-            <SkL className="w-9 h-9 rounded-xl" />
-            <div className="flex-1 space-y-2">
-              <SkL className="h-4 w-40" />
-              <SkL className="h-2.5 w-28" />
-            </div>
+      <div className="space-y-3">
+        {[...Array(4)].map((_, i) => (
+          <div key={i} className="bg-white dark:bg-white/[0.04] rounded-2xl border border-gray-100 dark:border-white/10 p-5 shadow-sm space-y-3">
+            <Shimmer className="h-4 w-48 rounded-md" />
+            <Shimmer className="h-3 w-full rounded-md" />
+            <Shimmer className="h-3 w-3/4 rounded-md" />
           </div>
-          <SkL className="h-2.5 w-full" />
-          <SkL className="h-2.5 w-4/5" />
-        </div>
-      ))}
+        ))}
+      </div>
     </div>
   )
 }
 
 export default function LoadingScreen({ type = 'student', page = 'overview' }) {
-  const isAdmin = type === 'admin'
-
   const pageContent = {
     overview: <OverviewSkeleton />,
     book: <BookingSkeleton />,
+    reserve: <BookingSkeleton />,
     bookings: <MyBookingsSkeleton />,
     guide: <GuideSkeleton />,
   }
@@ -260,15 +232,11 @@ export default function LoadingScreen({ type = 'student', page = 'overview' }) {
   const content = pageContent[page] ?? <GenericSkeleton />
 
   return (
-    <div className="flex h-screen overflow-hidden bg-gray-50">
-      <SidebarSkeleton isAdmin={isAdmin} />
-
-      <div className="ml-64 flex-1 flex flex-col min-h-screen overflow-y-auto">
-        <TopBarSkeleton />
-        <main className="flex-1">
-          {content}
-        </main>
-      </div>
+    <div className="flex flex-col min-h-screen overflow-hidden bg-[#F0F4FF] dark:bg-[#0d0c1a]">
+      <TopBarSkeleton />
+      <main className="flex-1 overflow-y-auto pb-28">
+        {content}
+      </main>
     </div>
   )
 }

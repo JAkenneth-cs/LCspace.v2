@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { signInWithEmailAndPassword } from 'firebase/auth'
+import { signInWithEmailAndPassword, signOut } from 'firebase/auth'
 import { doc, getDoc } from 'firebase/firestore'
-import { adminAuth as auth, adminDb as db } from '../lib/firebase'
+import { adminAuth as auth, adminDb as db, trackEvent, securityLog } from '../lib/firebase'
 import { Mail, Lock, Eye, EyeOff, AlertCircle, Shield, ShieldCheck } from 'lucide-react'
 import { checkRateLimit, resetRateLimit, formatRetryAfter } from '../lib/rateLimit'
 
@@ -44,7 +44,9 @@ export default function AdminLogin() {
       const snap = await getDoc(doc(db, 'users', cred.user.uid))
       const role = snap.exists() ? snap.data().role : null
       if (!['admin', 'staff'].includes(role)) {
-        await auth.currentUser.delete()
+        await signOut(auth)
+        trackEvent('admin_unauthorized_role', { attempted_role: role || 'none' })
+        securityLog('CRITICAL', 'Unauthorized admin login attempt — non-admin role', { attempted_role: role || 'none', email })
         throw new Error('Access denied. Admin or staff credentials required.')
       }
       sessionStorage.setItem('admin_user', JSON.stringify({
@@ -52,9 +54,13 @@ export default function AdminLogin() {
         name: snap.data().name || email,
         role,
       }))
+      trackEvent('admin_login_success', { role })
+      securityLog('INFO', 'Admin login successful', { role })
       navigate('/admin')
       resetRateLimit('admin')
     } catch (err) {
+      trackEvent('admin_login_failed', { error: err.message })
+      securityLog('ERROR', 'Admin login failed', { error: err.message })
       setError(err.message)
       setLoading(false)
     }

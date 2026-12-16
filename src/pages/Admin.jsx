@@ -1,20 +1,86 @@
 import { useState, useEffect, useMemo, Fragment } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { initializeApp, deleteApp } from 'firebase/app'
 import { collection, onSnapshot, doc, getDoc, updateDoc, addDoc, setDoc, deleteDoc, getDocs, query, orderBy, where, limit, serverTimestamp, increment, deleteField } from 'firebase/firestore'
-import { sendPasswordResetEmail, signOut, onAuthStateChanged } from 'firebase/auth'
-import { adminDb as db, adminAuth as auth } from '../lib/firebase'
+import { createUserWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged, getAuth } from 'firebase/auth'
+import { adminDb as db, adminAuth as auth, firebaseConfig } from '../lib/firebase'
 import {
   Shield, Clock, CheckCircle2, Users, Building2, LogOut,
   Search, Upload, UserPlus, Monitor, BookOpen, RotateCcw,
   Trash2, Activity, AlertCircle, ChevronRight, FileText,
   Mic, Camera, ScreenShare, PhoneOff, Wrench, Megaphone, Settings, Check, Lock, Key,
   Mail, MailOpen, HelpCircle, Send, Eye, EyeOff, Folder, X, UserX, UserCheck,
-  BarChart2, TrendingUp, TrendingDown, ArrowUpRight, Users2, GraduationCap, CalendarCheck, Scale, Archive, Zap
+  BarChart2, TrendingUp, TrendingDown, ArrowUpRight, Users2, GraduationCap, CalendarCheck, Scale, Archive, Zap,
+  Database, User, Settings2, Info, RefreshCw, Download, Printer, Plus
 } from 'lucide-react'
 import LoadingScreen from '../components/LoadingScreen'
 import AlertModal from '../components/AlertModal'
 import { sanitizeText } from '../lib/validation'
 import { sha256, genId } from '../lib/crypto'
+import {
+  OPERATING_START_MIN,
+  OPERATING_END_MIN,
+  MAX_BOOKING_MINS,
+  ORDERED_ROOMS,
+  getRoomOrderIndex,
+  time24ToMinutes,
+  minutesToTime24,
+  parseTimeRangeToMinutes,
+  rangesOverlap,
+  formatDurationLabel,
+  getActiveBookingsForRoomDate,
+  validateOpenTimeBooking,
+  getRoomFreeIntervals,
+} from '../lib/timeRules'
+
+function downloadCSVFile(filename, headers, rows) {
+  const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`
+  const csv = [headers.map(esc).join(','), ...rows.map(r => r.map(esc).join(','))].join('\r\n')
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+}
+
+function openPrintableReport(title, subtitle, bodyHtml) {
+  const w = window.open('', '_blank', 'width=960,height=720')
+  if (!w) return
+  w.document.write(`<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${title}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #111827; padding: 32px; margin: 0; }
+    h1 { color: #262367; font-size: 22px; margin: 0 0 4px; }
+    .sub { color: #6b7280; font-size: 12px; margin-bottom: 20px; }
+    .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; }
+    .card { border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px; }
+    .card .lbl { font-size: 11px; color: #6b7280; text-transform: uppercase; letter-spacing: .04em; }
+    .card .val { font-size: 22px; font-weight: 700; color: #262367; margin-top: 4px; }
+    h2 { font-size: 14px; color: #262367; margin: 22px 0 8px; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+    th { text-align: left; background: #f9fafb; color: #4b5563; font-size: 10px; text-transform: uppercase; padding: 8px; border-bottom: 1px solid #e5e7eb; }
+    td { padding: 7px 8px; border-bottom: 1px solid #f3f4f6; }
+    .foot { margin-top: 28px; font-size: 11px; color: #9ca3af; text-align: right; }
+    @media print { body { padding: 16px; } }
+  </style>
+</head>
+<body>
+  <h1>${title}</h1>
+  <div class="sub">${subtitle} · Generated ${new Date().toLocaleString()}</div>
+  ${bodyHtml}
+  <div class="foot">USPF Learning Commons Space (LCspace) — Official Report</div>
+  <script>window.onload = () => { window.print(); }</script>
+</body>
+</html>`)
+  w.document.close()
+}
 
 const STATUS_STYLES = {
   Confirmed: 'bg-blue-50 text-blue-700',
@@ -478,11 +544,143 @@ export default function Admin() {
 function CommandCenter({ stats, bookings, updateStatus, deleteBooking, markNoShow, clearBookingsForDate }) {
   const [rejectModal, setRejectModal] = useState(null) // { booking, reason, submitting }
   const [confirmingId, setConfirmingId] = useState(null)
-  // Date for the "clear a day" reset tool — defaults to tomorrow.
+  const [renewalActionId, setRenewalActionId] = useState(null)
+  const [roomOverviewDate, setRoomOverviewDate] = useState(() => localISO(new Date()))
+  const [walkInModal, setWalkInModal] = useState(false)
+  const [walkInForm, setWalkInForm] = useState({
+    student_name: '',
+    student_id: '',
+    room_id: ORDERED_ROOMS[0].id,
+    booking_date: localISO(new Date()),
+    startTime24: '08:00',
+    endTime24: '10:00',
+    purpose: '',
+    group_size: 2,
+    status: 'Checked-In',
+  })
+  const [walkInSubmitting, setWalkInSubmitting] = useState(false)
+  const [walkInError, setWalkInError] = useState('')
   const [clearDate, setClearDate] = useState(() => {
     const t = new Date(); t.setDate(t.getDate() + 1)
     return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`
   })
+  const [selectedDay, setSelectedDay] = useState(() => localISO(new Date()))
+
+  const walkInValidation = useMemo(() => validateOpenTimeBooking({
+    startMin: time24ToMinutes(walkInForm.startTime24),
+    endMin: time24ToMinutes(walkInForm.endTime24),
+    dateStr: walkInForm.booking_date,
+    roomId: walkInForm.room_id,
+    allBookings: bookings,
+    isAdmin: true,
+  }), [walkInForm.startTime24, walkInForm.endTime24, walkInForm.booking_date, walkInForm.room_id, bookings])
+
+  async function handleWalkInSubmit(e) {
+    e.preventDefault()
+    setWalkInError('')
+    const cleanName = sanitizeText(walkInForm.student_name)
+    const cleanPurpose = sanitizeText(walkInForm.purpose)
+    if (!cleanName) { setWalkInError('Please enter the student name.'); return }
+    if (!cleanPurpose || cleanPurpose.length < 3) { setWalkInError('Please enter the purpose of reservation.'); return }
+    if (!walkInValidation.valid) { setWalkInError(walkInValidation.error); return }
+
+    setWalkInSubmitting(true)
+    try {
+      const room = ORDERED_ROOMS.find(r => r.id === walkInForm.room_id) || ORDERED_ROOMS[0]
+      const bookingId = 'WI-' + Math.random().toString(36).slice(2, 6).toUpperCase()
+      const displayDate = new Date(walkInForm.booking_date + 'T00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+      await addDoc(collection(db, 'bookings'), {
+        id: bookingId,
+        user_id: 'walk-in',
+        student_id: walkInForm.student_id.trim() || 'WALK-IN',
+        student_name: cleanName,
+        name: cleanName,
+        room_id: room.id,
+        room_name: room.name,
+        facility: room.name,
+        booking_date: walkInForm.booking_date,
+        date: displayDate,
+        time: walkInValidation.formattedTime,
+        purpose: cleanPurpose,
+        group_size: Math.min(Math.max(parseInt(walkInForm.group_size, 10) || 1, 1), 8),
+        status: walkInForm.status || 'Checked-In',
+        source: 'walk-in',
+        confirmed_at: serverTimestamp(),
+        created_at: new Date().toISOString(),
+      })
+      setWalkInModal(false)
+      setWalkInForm({
+        student_name: '',
+        student_id: '',
+        room_id: ORDERED_ROOMS[0].id,
+        booking_date: localISO(new Date()),
+        startTime24: '08:00',
+        endTime24: '10:00',
+        purpose: '',
+        group_size: 2,
+        status: 'Checked-In',
+      })
+    } catch (err) {
+      console.error('Walk-in booking failed:', err)
+      setWalkInError(err?.message || 'Failed to create walk-in reservation.')
+    }
+    setWalkInSubmitting(false)
+  }
+
+  async function handleRenewalDecision(booking, approve) {
+    setRenewalActionId(booking.firestoreId)
+    try {
+      if (approve) {
+        const newRange = parseTimeRangeToMinutes(booking.renewal_requested_time)
+        const dateStr = booking.booking_date || booking.date
+        if (newRange) {
+          const existing = getActiveBookingsForRoomDate(bookings, booking.room_id || booking.room_name || booking.facility, dateStr, booking.firestoreId)
+          const conflict = existing.find(other => rangesOverlap(newRange.startMin, newRange.endMin, other._range.startMin, other._range.endMin))
+          if (conflict) {
+            alert(`Cannot approve renewal: overlaps with ${conflict.student_name || 'another reservation'} (${conflict.time}).`)
+            setRenewalActionId(null)
+            return
+          }
+        }
+        await updateDoc(doc(db, 'bookings', booking.firestoreId), {
+          time: booking.renewal_requested_time,
+          renewed: true,
+          renewal_status: 'Approved',
+          renewal_resolved_at: serverTimestamp(),
+        })
+        if (booking.user_id && booking.user_id !== 'walk-in') {
+          await addDoc(collection(db, 'admin_messages'), {
+            recipient_uid: booking.user_id,
+            recipient_id: booking.student_id || '',
+            subject: `Renewal Approved — ${booking.room_name || booking.facility}`,
+            message: `Your 1-time renewal request for ${booking.room_name || booking.facility} on ${booking.date || booking.booking_date} has been approved. Updated time: ${booking.renewal_requested_time}.`,
+            type: 'renewal_approved',
+            read: false,
+            created_at: serverTimestamp(),
+          }).catch(() => {})
+        }
+      } else {
+        await updateDoc(doc(db, 'bookings', booking.firestoreId), {
+          renewal_status: 'Rejected',
+          renewal_resolved_at: serverTimestamp(),
+        })
+        if (booking.user_id && booking.user_id !== 'walk-in') {
+          await addDoc(collection(db, 'admin_messages'), {
+            recipient_uid: booking.user_id,
+            recipient_id: booking.student_id || '',
+            subject: `Renewal Declined — ${booking.room_name || booking.facility}`,
+            message: `Your renewal request for ${booking.room_name || booking.facility} on ${booking.date || booking.booking_date} could not be approved. Your original schedule (${booking.time}) remains active.`,
+            type: 'renewal_rejected',
+            read: false,
+            created_at: serverTimestamp(),
+          }).catch(() => {})
+        }
+      }
+    } catch (err) {
+      console.error('Renewal decision failed:', err)
+    }
+    setRenewalActionId(null)
+  }
 
   async function handleConfirm(booking) {
     setConfirmingId(booking.firestoreId)
@@ -520,14 +718,12 @@ function CommandCenter({ stats, bookings, updateStatus, deleteBooking, markNoSho
     const reason = rejectModal.reason.trim()
     setRejectModal(prev => ({ ...prev, submitting: true }))
     try {
-      // 1. Cancel booking with reason
       await updateDoc(doc(db, 'bookings', b.firestoreId), {
         status: 'Cancelled',
         rejection_reason: reason,
         rejected_at: serverTimestamp(),
       })
       try { await deleteDoc(doc(db, 'cyberspace_tokens', b.firestoreId)) } catch { }
-      // 2. Notify rejected student
       await addDoc(collection(db, 'admin_messages'), {
         subject: 'Booking Request Declined',
         message: `Hi ${b.student_name || b.name || 'Student'},\n\nYour reservation request for ${b.room_name || b.facility} on ${b.date || b.booking_date} at ${b.time} has been declined.\n\nReason: ${reason}\n\n— LCspace Administration`,
@@ -544,38 +740,10 @@ function CommandCenter({ stats, bookings, updateStatus, deleteBooking, markNoSho
   }
 
   const STAT_CARDS = [
-    {
-      label: "Today's Traffic",
-      value: stats.total,
-      sub: 'Total reservations',
-      Icon: Activity,
-      iconColor: 'text-[#262367]',
-      iconBg: 'bg-[#262367]/10',
-    },
-    {
-      label: 'Currently Checked-In',
-      value: stats.checkedIn,
-      sub: 'Active sessions',
-      Icon: CheckCircle2,
-      iconColor: 'text-emerald-600',
-      iconBg: 'bg-emerald-50',
-    },
-    {
-      label: 'No-Show Alerts',
-      value: stats.noShows,
-      sub: 'Action required',
-      Icon: AlertCircle,
-      iconColor: 'text-rose-600',
-      iconBg: 'bg-rose-50',
-    },
-    {
-      label: 'Occupancy',
-      value: `${stats.occupancy}%`,
-      sub: 'Current capacity',
-      Icon: Users,
-      iconColor: 'text-amber-600',
-      iconBg: 'bg-amber-50',
-    },
+    { label: "Today's Traffic", value: stats.total, sub: 'Total reservations', Icon: Activity, iconColor: 'text-[#262367]', iconBg: 'bg-[#262367]/10' },
+    { label: 'Currently Checked-In', value: stats.checkedIn, sub: 'Active sessions', Icon: CheckCircle2, iconColor: 'text-emerald-600', iconBg: 'bg-emerald-50' },
+    { label: 'No-Show Alerts', value: stats.noShows, sub: 'Action required', Icon: AlertCircle, iconColor: 'text-rose-600', iconBg: 'bg-rose-50' },
+    { label: 'Occupancy', value: `${stats.occupancy}%`, sub: 'Current capacity', Icon: Users, iconColor: 'text-amber-600', iconBg: 'bg-amber-50' },
   ]
 
   const todayStr = localISO(new Date())
@@ -673,15 +841,135 @@ function CommandCenter({ stats, bookings, updateStatus, deleteBooking, markNoSho
         ))}
       </div>
 
+      {/* ── 4 Room Overview Containers (Collab 1 & 2, Makerspace 1 & 2) ── */}
+      <div className="mb-6">
+        <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
+          <div>
+            <h3 className="font-bold text-gray-900">Room Availability Overview</h3>
+            <p className="text-xs text-gray-400">Live reserved schedules & available windows across all 4 rooms (8:00 AM – 4:00 PM)</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="date"
+              value={roomOverviewDate}
+              onChange={e => setRoomOverviewDate(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white text-xs font-semibold text-gray-700 focus:outline-none focus:border-[#262367] focus:ring-1 focus:ring-[#262367]"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setWalkInError('')
+                setWalkInForm(prev => ({ ...prev, booking_date: roomOverviewDate }))
+                setWalkInModal(true)
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#262367] hover:bg-[#35318c] text-white text-xs font-bold transition shadow-sm"
+            >
+              <Plus className="w-3.5 h-3.5" /> Walk-In Reservation
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          {ORDERED_ROOMS.map(room => {
+            const roomBookings = getActiveBookingsForRoomDate(bookings, room.id, roomOverviewDate)
+            const freeWindows = getRoomFreeIntervals(roomBookings)
+            const isTodayView = roomOverviewDate === localISO(new Date())
+            const nowMins = new Date().getHours() * 60 + new Date().getMinutes()
+            const currentBooking = isTodayView
+              ? roomBookings.find(b => b._range && nowMins >= b._range.startMin && nowMins < b._range.endMin)
+              : null
+            const isFull = freeWindows.length === 0
+
+            const timeline = [
+              ...roomBookings.map(b => ({ startMin: b._range.startMin, type: 'booked', booking: b })),
+              ...freeWindows.map(fw => ({ startMin: fw.startMin, type: 'open', label: fw.label })),
+            ].sort((a, b) => a.startMin - b.startMin)
+
+            return (
+              <div
+                key={room.id}
+                className="bg-white rounded-2xl border border-gray-100 p-4 flex flex-col justify-between"
+              >
+                <div>
+                  {/* Room header */}
+                  <div className="flex items-start justify-between gap-2 mb-3">
+                    <div className="min-w-0">
+                      <p className="font-bold text-sm text-gray-900 truncate">{room.name}</p>
+                      <p className="text-[11px] text-gray-400">{room.capacityLabel}</p>
+                    </div>
+                    <span className={`inline-flex items-center gap-1 text-[11px] font-semibold flex-shrink-0 ${
+                      currentBooking ? 'text-red-600' : isFull ? 'text-amber-600' : 'text-emerald-600'
+                    }`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${currentBooking ? 'bg-red-500' : isFull ? 'bg-amber-500' : 'bg-emerald-500'}`} />
+                      {currentBooking ? 'In Use' : isFull ? 'Full' : 'Available'}
+                    </span>
+                  </div>
+
+                  {/* Chronological schedule list */}
+                  <div className="divide-y divide-gray-100 max-h-48 overflow-y-auto pr-0.5">
+                    {timeline.map((item, idx) => (
+                      item.type === 'booked' ? (
+                        <div key={item.booking.firestoreId || item.booking.id || idx} className="py-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-gray-900">{item.booking.time}</span>
+                            <span className={`text-[10px] font-semibold ${item.booking.status === 'Pending' ? 'text-amber-600' : 'text-[#262367]'}`}>
+                              {item.booking.status}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 mt-0.5 text-[11px] text-gray-500">
+                            <span className="truncate">{item.booking.student_name || item.booking.name || 'Student'}</span>
+                            {item.booking.source === 'walk-in' && (
+                              <span className="text-[10px] font-semibold text-gray-400 flex-shrink-0">Walk-In</span>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div key={`open-${idx}`} className="py-2 flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-gray-600">{item.label}</span>
+                          <span className="text-[10px] font-semibold text-emerald-700">Available</span>
+                        </div>
+                      )
+                    ))}
+                  </div>
+                </div>
+
+                {/* Quick walk-in for this room */}
+                <button
+                  type="button"
+                  disabled={isFull}
+                  onClick={() => {
+                    const firstFree = freeWindows[0]
+                    const startM = firstFree ? firstFree.startMin : OPERATING_START_MIN
+                    const endM = firstFree ? Math.min(startM + MAX_BOOKING_MINS, firstFree.endMin) : Math.min(startM + MAX_BOOKING_MINS, OPERATING_END_MIN)
+                    setWalkInError('')
+                    setWalkInForm(prev => ({
+                      ...prev,
+                      room_id: room.id,
+                      booking_date: roomOverviewDate,
+                      startTime24: minutesToTime24(startM),
+                      endTime24: minutesToTime24(endM),
+                    }))
+                    setWalkInModal(true)
+                  }}
+                  className="mt-3 w-full py-2 rounded-xl border border-gray-200 text-[#262367] hover:bg-[#262367] hover:text-white hover:border-[#262367] text-xs font-semibold transition disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  + Walk-In ({room.shortName})
+                </button>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
       {/* Booking stream */}
       <div className="bg-white rounded-2xl border border-gray-100 p-5">
         <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
           <div>
             <h3 className="font-bold text-gray-900">Operating Queue</h3>
-            <span className="text-xs text-gray-400">{queueLabel}</span>
+            <span className="text-xs text-gray-400">{queueLabel} · Ordered Collab 1 &amp; 2 → Makerspace 1 &amp; 2</span>
           </div>
           {/* Reset tool — bulk-delete all reservations on a chosen date (defaults to tomorrow) */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <input
               type="date"
               value={clearDate}
@@ -702,7 +990,7 @@ function CommandCenter({ stats, bookings, updateStatus, deleteBooking, markNoSho
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-[10px] font-bold text-gray-400 uppercase tracking-wider border-b border-gray-100">
-                  {['ID', 'Student', 'Facility', 'Date', 'Time', 'Status', 'Action'].map(h => (
+                  {['ID', 'Student', 'Facility', 'Purpose', 'Students', 'Date', 'Time', 'Status', 'Action'].map(h => (
                     <th key={h} className="text-left pb-3 pr-4">{h}</th>
                   ))}
                 </tr>
@@ -711,12 +999,18 @@ function CommandCenter({ stats, bookings, updateStatus, deleteBooking, markNoSho
                 {sortedDayKeys.map((dateKey, gi) => {
                   const dh = fmtDayHeader(dateKey)
                   const isTodayGroup = dateKey === todayStr
-                  const group = dayGroups[dateKey] || []
+                  const group = [...(dayGroups[dateKey] || [])].sort((a, b) => {
+                    const rDiff = getRoomOrderIndex(a) - getRoomOrderIndex(b)
+                    if (rDiff !== 0) return rDiff
+                    const tA = parseTimeRangeToMinutes(a.time)?.startMin ?? 0
+                    const tB = parseTimeRangeToMinutes(b.time)?.startMin ?? 0
+                    return tA - tB
+                  })
                   return (
                   <Fragment key={dateKey}>
                     {/* Day separator — horizontal divider + clear date label */}
                     <tr>
-                      <td colSpan={7} className="pt-5 pb-3 border-t-2 border-gray-200">
+                      <td colSpan={9} className="pt-5 pb-3 border-t-2 border-gray-200">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className={`px-2.5 py-1 rounded-lg text-xs font-extrabold ${isTodayGroup ? 'bg-[#262367] text-white' : 'bg-gray-100 text-gray-700'}`}>
                             {dh.weekday || 'Unscheduled'}
@@ -732,14 +1026,41 @@ function CommandCenter({ stats, bookings, updateStatus, deleteBooking, markNoSho
                       </td>
                     </tr>
                     {group.length === 0 ? (
-                      <tr><td colSpan={7} className="py-3 text-xs text-gray-300 italic">No reservations</td></tr>
+                      <tr><td colSpan={9} className="py-3 text-xs text-gray-300 italic">No reservations</td></tr>
                     ) : group.map(b => (
                   <tr key={b.firestoreId || b.id} className="hover:bg-gray-50/50">
-                    <td className="py-3 pr-4 font-mono text-xs font-bold text-[#262367]">{b.id || '—'}</td>
-                    <td className="py-3 pr-4 font-medium text-gray-800">{b.student_name || b.name || 'Student'}</td>
-                    <td className="py-3 pr-4 text-gray-600">{b.room_name || b.facility || '—'}</td>
+                    <td className="py-3 pr-4 font-mono text-xs font-bold text-[#262367] whitespace-nowrap">
+                      <div>{b.id || '—'}</div>
+                      {b.source === 'walk-in' && (
+                        <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded bg-purple-50 text-purple-700 border border-purple-200 text-[9px] font-extrabold uppercase">
+                          Walk-In
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 pr-4 font-medium text-gray-800 whitespace-nowrap">{b.student_name || b.name || 'Student'}</td>
+                    <td className="py-3 pr-4 text-gray-700 font-medium whitespace-nowrap">{b.room_name || b.facility || '—'}</td>
+                    <td className="py-3 pr-4 text-gray-600 text-xs max-w-[160px] truncate" title={b.purpose || ''}>
+                      {b.purpose || '—'}
+                    </td>
+                    <td className="py-3 pr-4 text-gray-700 text-xs font-semibold whitespace-nowrap">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-gray-100 text-gray-700">
+                        <Users className="w-3 h-3 text-gray-500" /> {b.group_size || 1}
+                      </span>
+                    </td>
                     <td className="py-3 pr-4 text-gray-500 text-xs whitespace-nowrap">{b.date || b.booking_date || '—'}</td>
-                    <td className="py-3 pr-4 text-gray-500">{b.time || '—'}</td>
+                    <td className="py-3 pr-4 text-gray-500 text-xs whitespace-nowrap">
+                      <div>{b.time || '—'}</div>
+                      {b.renewed && (
+                        <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-bold">
+                          Renewed
+                        </span>
+                      )}
+                      {b.renewal_status === 'Pending' && (
+                        <div className="mt-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
+                          Renewal Req: {b.renewal_requested_time}
+                        </div>
+                      )}
+                    </td>
                     <td className="py-3 pr-4">
                       <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${STATUS_STYLES[b.status] || 'bg-gray-100 text-gray-600'}`}>
                         {b.status}
@@ -750,7 +1071,27 @@ function CommandCenter({ stats, bookings, updateStatus, deleteBooking, markNoSho
                         </p>
                       )}
                     </td>
-                    <td className="py-3 flex gap-2 items-center">
+                    <td className="py-3 flex flex-wrap gap-1.5 items-center">
+                      {b.renewal_status === 'Pending' && (
+                        <>
+                          <button
+                            onClick={() => handleRenewalDecision(b, true)}
+                            disabled={renewalActionId === b.firestoreId}
+                            className="px-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-[11px] font-bold transition disabled:opacity-50"
+                            title="Approve 1-time renewal request"
+                          >
+                            Approve Renewal
+                          </button>
+                          <button
+                            onClick={() => handleRenewalDecision(b, false)}
+                            disabled={renewalActionId === b.firestoreId}
+                            className="px-2.5 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-[11px] font-bold transition disabled:opacity-50"
+                            title="Decline renewal request"
+                          >
+                            Decline
+                          </button>
+                        </>
+                      )}
                       {b.status === 'Confirmed' && (
                         <>
                           <button onClick={() => updateStatus(b.firestoreId, 'Checked-In')}
@@ -803,6 +1144,194 @@ function CommandCenter({ stats, bookings, updateStatus, deleteBooking, markNoSho
           </div>
         )}
       </div>
+
+      {/* ── Walk-In Reservation Modal ── */}
+      {walkInModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden">
+            <div className="px-6 py-4 bg-[#262367] text-white flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-base">Manual / Walk-In Reservation</h3>
+                <p className="text-[11px] text-white/60 mt-0.5">Live conflict check against online bookings · 2 hrs max</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWalkInModal(false)}
+                className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleWalkInSubmit} className="p-6 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-gray-600 mb-1">Student Name <span className="text-red-500">*</span></label>
+                  <input
+                    type="text"
+                    required
+                    value={walkInForm.student_name}
+                    onChange={e => setWalkInForm(p => ({ ...p, student_name: e.target.value }))}
+                    placeholder="e.g. Juan Dela Cruz"
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-sm focus:outline-none focus:bg-white focus:border-[#262367]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-600 mb-1">Student ID (Optional)</label>
+                  <input
+                    type="text"
+                    value={walkInForm.student_id}
+                    onChange={e => setWalkInForm(p => ({ ...p, student_id: e.target.value }))}
+                    placeholder="e.g. 2023-00188"
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-sm focus:outline-none focus:bg-white focus:border-[#262367]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-gray-600 mb-1">Facility <span className="text-red-500">*</span></label>
+                  <select
+                    value={walkInForm.room_id}
+                    onChange={e => setWalkInForm(p => ({ ...p, room_id: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-sm focus:outline-none focus:bg-white focus:border-[#262367]"
+                  >
+                    {ORDERED_ROOMS.map(r => (
+                      <option key={r.id} value={r.id}>{r.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-600 mb-1">Date <span className="text-red-500">*</span></label>
+                  <input
+                    type="date"
+                    required
+                    value={walkInForm.booking_date}
+                    onChange={e => setWalkInForm(p => ({ ...p, booking_date: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-sm focus:outline-none focus:bg-white focus:border-[#262367]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-gray-600 mb-1">Start Time <span className="text-red-500">*</span></label>
+                  <input
+                    type="time"
+                    min="08:00"
+                    max="15:30"
+                    required
+                    value={walkInForm.startTime24}
+                    onChange={e => {
+                      const val = e.target.value
+                      const sm = time24ToMinutes(val)
+                      setWalkInForm(p => {
+                        const em = time24ToMinutes(p.endTime24)
+                        const nextEnd = (sm !== null && (em === null || em <= sm || em - sm > MAX_BOOKING_MINS))
+                          ? minutesToTime24(Math.min(sm + MAX_BOOKING_MINS, OPERATING_END_MIN))
+                          : p.endTime24
+                        return { ...p, startTime24: val, endTime24: nextEnd }
+                      })
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-sm font-semibold focus:outline-none focus:bg-white focus:border-[#262367]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-600 mb-1">End Time (2 hrs max) <span className="text-red-500">*</span></label>
+                  <input
+                    type="time"
+                    min={walkInForm.startTime24 || '08:30'}
+                    max="16:00"
+                    required
+                    value={walkInForm.endTime24}
+                    onChange={e => setWalkInForm(p => ({ ...p, endTime24: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-sm font-semibold focus:outline-none focus:bg-white focus:border-[#262367]"
+                  />
+                </div>
+              </div>
+
+              {/* Live conflict feedback */}
+              {walkInValidation.valid ? (
+                <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                  <span>Slot available: <strong>{walkInValidation.formattedTime}</strong> ({formatDurationLabel(walkInValidation.durationMins)})</span>
+                </div>
+              ) : (
+                <div className="px-3 py-2 rounded-xl bg-red-50 border border-red-200 text-red-600 text-xs font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  <span>{walkInValidation.error}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-gray-600 mb-1">Purpose <span className="text-red-500">*</span></label>
+                  <input
+                    type="text"
+                    required
+                    value={walkInForm.purpose}
+                    onChange={e => setWalkInForm(p => ({ ...p, purpose: e.target.value }))}
+                    placeholder="e.g. Group Study, Thesis Meeting"
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-sm focus:outline-none focus:bg-white focus:border-[#262367]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-600 mb-1">Students (1–8)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={8}
+                    value={walkInForm.group_size}
+                    onChange={e => setWalkInForm(p => ({ ...p, group_size: Math.min(8, Math.max(1, +e.target.value || 1)) }))}
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-sm focus:outline-none focus:bg-white focus:border-[#262367]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-600 mb-1">Initial Status</label>
+                <div className="flex gap-2">
+                  {['Checked-In', 'Confirmed'].map(st => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setWalkInForm(p => ({ ...p, status: st }))}
+                      className={`flex-1 py-2 rounded-xl text-xs font-bold border transition ${
+                        walkInForm.status === st
+                          ? 'bg-[#262367] text-white border-[#262367]'
+                          : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {walkInError && (
+                <p className="text-xs text-red-600 font-semibold">{walkInError}</p>
+              )}
+
+              <div className="flex gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setWalkInModal(false)}
+                  disabled={walkInSubmitting}
+                  className="flex-1 py-2.5 rounded-xl border border-gray-200 text-xs font-bold text-gray-600 hover:bg-gray-50 transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!walkInValidation.valid || walkInSubmitting}
+                  className="flex-1 py-2.5 rounded-xl bg-[#262367] hover:bg-[#35318c] text-white text-xs font-bold transition disabled:opacity-40"
+                >
+                  {walkInSubmitting ? 'Saving…' : 'Save Walk-In Reservation'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* ── Rejection reason modal ── */}
       {rejectModal && (
@@ -878,24 +1407,28 @@ function Approvals({ setAlertConfig }) {
   async function handleApprove(user) {
     try {
       await updateDoc(doc(db, 'users', user.uid), { status: 'ACTIVE' })
-      // Sync department to csv_data registry so admin views stay consistent
-      if (user.department && user.student_id) {
-        const csvSnap = await getDocs(query(
-          collection(db, 'csv_data'),
-          where('student_id', '==', user.student_id),
-          limit(1)
-        ))
-        if (!csvSnap.empty) {
-          await updateDoc(doc(db, 'csv_data', csvSnap.docs[0].id), {
-            department: user.department,
-            name: user.name || csvSnap.docs[0].data().name || '',
-            email: user.email || csvSnap.docs[0].data().email || '',
-          })
+      // Sync department to csv_data registry so admin views stay consistent (non-blocking)
+      try {
+        if (user.department && user.student_id) {
+          const csvSnap = await getDocs(query(
+            collection(db, 'csv_data'),
+            where('student_id', '==', user.student_id),
+            limit(1)
+          ))
+          if (!csvSnap.empty) {
+            await updateDoc(doc(db, 'csv_data', csvSnap.docs[0].id), {
+              department: user.department,
+              name: user.name || csvSnap.docs[0].data().name || '',
+              email: user.email || csvSnap.docs[0].data().email || '',
+            })
+          }
         }
+      } catch (csvErr) {
+        console.warn('csv_data sync warning:', csvErr)
       }
     } catch (err) {
-      console.error(err)
-      setAlertConfig({ type: 'alert', variant: 'danger', title: 'Approval failed', message: 'Unable to approve this student. Please try again.' })
+      console.error('Approve user error:', err)
+      setAlertConfig({ type: 'alert', variant: 'danger', title: 'Approval failed', message: err?.message || 'Unable to approve this student. Please try again.' })
     }
   }
 
@@ -1135,14 +1668,19 @@ function StrikeAppeals({ setAlertConfig }) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// BOOKING HISTORY  (completed / cancelled / rejected / no-show)
+// BOOKING HISTORY  — grouped by month
 // ─────────────────────────────────────────────────────────────
 
 function BookingHistory({ bookings }) {
   const [tab, setTab] = useState('all')
   const [search, setSearch] = useState('')
+  // Which month-folder keys are expanded (YYYY-MM)
+  const currentMonthKey = (() => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}` })()
+  const [expandedMonths, setExpandedMonths] = useState(new Set([currentMonthKey]))
+  const [exportScope, setExportScope] = useState('monthly') // 'monthly' | 'annual' | 'all'
+  const [exportMonth, setExportMonth] = useState(currentMonthKey)
+  const [exportYear, setExportYear] = useState(String(new Date().getFullYear()))
 
-  // Classify a booking into a terminal-history bucket (or null if still active)
   const categorize = (b) => {
     if (b.status === 'Done') return 'done'
     if (b.status === 'No-Show') return 'noshow'
@@ -1165,7 +1703,50 @@ function BookingHistory({ bookings }) {
     .filter(b => b._cat)
     .sort((a, b) => whenMs(b) - whenMs(a))
 
-  const counts = {
+  // Group history into month buckets
+  const monthMap = {}
+  history.forEach(b => {
+    const ms = whenMs(b)
+    const d = ms ? new Date(ms) : null
+    const key = d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` : 'Unknown'
+    if (!monthMap[key]) monthMap[key] = []
+    monthMap[key].push(b)
+  })
+  const sortedMonthKeys = Object.keys(monthMap).sort((a, b) => b.localeCompare(a)) // newest first
+
+  const fmtMonthLabel = (key) => {
+    if (key === 'Unknown') return 'Unknown Date'
+    const [y, m] = key.split('-')
+    return new Date(Number(y), Number(m) - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+  }
+
+  const TABS = [['all', 'All'], ['done', 'Completed'], ['cancelled', 'Cancelled'], ['rejected', 'Rejected'], ['noshow', 'No-Show']]
+
+  const badgeFor = (cat) => {
+    const map = {
+      done:      ['Completed', 'bg-emerald-50 text-emerald-700 border-emerald-200'],
+      cancelled: ['Cancelled', 'bg-gray-100 text-gray-600 border-gray-200'],
+      rejected:  ['Rejected', 'bg-orange-50 text-orange-700 border-orange-200'],
+      noshow:    ['No-Show', 'bg-red-50 text-red-600 border-red-200'],
+    }
+    const [label, cls] = map[cat] || ['—', 'bg-gray-100 text-gray-600 border-gray-200']
+    return <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-bold border ${cls}`}>{label}</span>
+  }
+
+  const catColor = { done: 'text-emerald-600', cancelled: 'text-gray-500', rejected: 'text-orange-600', noshow: 'text-red-500' }
+
+  function toggleMonth(key) {
+    setExpandedMonths(prev => {
+      const next = new Set(prev)
+      next.has(key) ? next.delete(key) : next.add(key)
+      return next
+    })
+  }
+
+  const q = search.trim().toLowerCase()
+
+  // Global counts (for tab badges — across all months)
+  const globalCounts = {
     all: history.length,
     done: history.filter(b => b._cat === 'done').length,
     cancelled: history.filter(b => b._cat === 'cancelled').length,
@@ -1173,104 +1754,295 @@ function BookingHistory({ bookings }) {
     noshow: history.filter(b => b._cat === 'noshow').length,
   }
 
-  const q = search.trim().toLowerCase()
-  const filtered = history.filter(b => {
-    if (tab !== 'all' && b._cat !== tab) return false
-    if (!q) return true
-    return (
-      (b.student_name || b.name || '').toLowerCase().includes(q) ||
-      (b.student_id || '').toLowerCase().includes(q) ||
-      (b.id || '').toLowerCase().includes(q) ||
-      (b.room_name || b.facility || '').toLowerCase().includes(q)
+  const availableYears = Array.from(new Set([
+    String(new Date().getFullYear()),
+    ...sortedMonthKeys.filter(k => /^\d{4}-/.test(k)).map(k => k.slice(0, 4)),
+  ])).sort((a, b) => b.localeCompare(a))
+
+  function getExportHistoryRows() {
+    return history.filter(b => {
+      if (tab !== 'all' && b._cat !== tab) return false
+      const ms = whenMs(b)
+      const d = ms ? new Date(ms) : null
+      const mk = d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` : ''
+      if (exportScope === 'monthly') return mk === exportMonth
+      if (exportScope === 'annual') return mk.startsWith(exportYear + '-')
+      return true
+    })
+  }
+
+  function handleExportHistoryCSV() {
+    const rows = getExportHistoryRows()
+    const scopeTag = exportScope === 'monthly' ? exportMonth : exportScope === 'annual' ? exportYear : 'all'
+    downloadCSVFile(
+      `LCspace_History_${scopeTag}.csv`,
+      ['Booking ID', 'Student Name', 'Student ID', 'Facility', 'Purpose', 'Students', 'Source', 'Date', 'Time', 'Renewed', 'Status', 'Recorded At'],
+      rows.map(b => [
+        b.id || '',
+        b.student_name || b.name || '',
+        b.student_id || '',
+        b.room_name || b.facility || '',
+        b.purpose || '',
+        b.group_size || 1,
+        b.source === 'walk-in' ? 'Walk-In' : 'Online',
+        b.date || b.booking_date || '',
+        b.time || '',
+        b.renewed ? 'Yes' : 'No',
+        b.status || '',
+        fmtWhen(b),
+      ])
     )
-  })
+  }
 
-  const TABS = [['all', 'All'], ['done', 'Completed'], ['cancelled', 'Cancelled'], ['rejected', 'Rejected'], ['noshow', 'No-Show']]
-
-  const badgeFor = (cat) => {
-    const map = {
-      done: ['Completed', 'bg-emerald-50 text-emerald-700 border-emerald-200'],
-      cancelled: ['Cancelled', 'bg-gray-100 text-gray-600 border-gray-200'],
-      rejected: ['Rejected', 'bg-orange-50 text-orange-700 border-orange-200'],
-      noshow: ['No-Show', 'bg-red-50 text-red-600 border-red-200'],
-    }
-    const [label, cls] = map[cat] || ['—', 'bg-gray-100 text-gray-600 border-gray-200']
-    return <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-bold border ${cls}`}>{label}</span>
+  function handlePrintHistoryReport() {
+    const rows = getExportHistoryRows()
+    const scopeLabel = exportScope === 'monthly'
+      ? `Monthly Report — ${fmtMonthLabel(exportMonth)}`
+      : exportScope === 'annual'
+        ? `Annual Report — ${exportYear}`
+        : 'All-Time History Report'
+    const doneC = rows.filter(b => b._cat === 'done').length
+    const cancelC = rows.filter(b => b._cat === 'cancelled').length
+    const rejC = rows.filter(b => b._cat === 'rejected').length
+    const nsC = rows.filter(b => b._cat === 'noshow').length
+    const tableRows = rows.map(b => `<tr>
+      <td>${b.id || '—'}</td>
+      <td>${b.student_name || b.name || '—'}</td>
+      <td>${b.room_name || b.facility || '—'}</td>
+      <td>${b.purpose || '—'}</td>
+      <td>${b.group_size || 1}</td>
+      <td>${b.source === 'walk-in' ? 'Walk-In' : 'Online'}</td>
+      <td>${b.date || b.booking_date || '—'}</td>
+      <td>${b.time || '—'}</td>
+      <td>${b.status || '—'}</td>
+    </tr>`).join('')
+    openPrintableReport(
+      'LCspace Booking History Report',
+      scopeLabel,
+      `<div class="grid">
+        <div class="card"><div class="lbl">Total Records</div><div class="val">${rows.length}</div></div>
+        <div class="card"><div class="lbl">Completed</div><div class="val">${doneC}</div></div>
+        <div class="card"><div class="lbl">Cancelled / Rejected</div><div class="val">${cancelC + rejC}</div></div>
+        <div class="card"><div class="lbl">No-Show</div><div class="val">${nsC}</div></div>
+      </div>
+      <h2>Reservation Records (${rows.length})</h2>
+      <table>
+        <thead><tr><th>ID</th><th>Student</th><th>Facility</th><th>Purpose</th><th>Pax</th><th>Source</th><th>Date</th><th>Time</th><th>Status</th></tr></thead>
+        <tbody>${tableRows || '<tr><td colspan="9" style="text-align:center;color:#9ca3af;padding:20px;">No records in this period.</td></tr>'}</tbody>
+      </table>`
+    )
   }
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
+      {/* Header */}
+      <div className="flex items-start justify-between mb-6 flex-wrap gap-3">
         <div>
           <h2 className="text-2xl font-bold text-gray-900">Booking History</h2>
-          <p className="text-sm text-gray-500">Completed, cancelled, rejected, and no-show reservations</p>
+          <p className="text-sm text-gray-500 mt-0.5">Completed, cancelled, rejected, and no-show reservations — organized by month</p>
         </div>
-        <div className="relative">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            placeholder="Search student, ID, room…"
-            className="pl-9 pr-3 py-2 rounded-xl border border-gray-200 text-sm w-64 focus:outline-none focus:border-[#262367] focus:ring-1 focus:ring-[#262367]"
-          />
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="relative">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+            <input value={search} onChange={e => setSearch(e.target.value)}
+              placeholder="Search student, ID, room…"
+              className="pl-9 pr-3 py-2 rounded-xl border border-gray-200 text-sm w-52 focus:outline-none focus:border-[#262367] focus:ring-1 focus:ring-[#262367]" />
+          </div>
+          {/* Export controls (Monthly / Annual / All) */}
+          <div className="flex items-center gap-1.5 bg-white border border-gray-200 rounded-xl px-2 py-1.5">
+            <select
+              value={exportScope}
+              onChange={e => setExportScope(e.target.value)}
+              className="text-xs font-semibold text-gray-700 bg-transparent focus:outline-none pr-1"
+            >
+              <option value="monthly">Monthly</option>
+              <option value="annual">Annual</option>
+              <option value="all">All Time</option>
+            </select>
+            {exportScope === 'monthly' && (
+              <input
+                type="month"
+                value={exportMonth}
+                onChange={e => setExportMonth(e.target.value)}
+                className="text-xs font-semibold text-[#262367] bg-gray-50 border border-gray-200 rounded-lg px-2 py-1 focus:outline-none"
+              />
+            )}
+            {exportScope === 'annual' && (
+              <select
+                value={exportYear}
+                onChange={e => setExportYear(e.target.value)}
+                className="text-xs font-semibold text-[#262367] bg-gray-50 border border-gray-200 rounded-lg px-2 py-1 focus:outline-none"
+              >
+                {availableYears.map(y => <option key={y} value={y}>{y}</option>)}
+              </select>
+            )}
+            <button
+              type="button"
+              onClick={handleExportHistoryCSV}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#262367] hover:bg-[#35318c] text-white text-xs font-bold transition"
+              title="Export filtered report as CSV"
+            >
+              <Download size={12} /> CSV
+            </button>
+            <button
+              type="button"
+              onClick={handlePrintHistoryReport}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold transition"
+              title="Print or Save as PDF"
+            >
+              <Printer size={12} /> PDF
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Tabs */}
-      <div className="flex gap-1 bg-gray-100 rounded-lg p-1 mb-4 w-fit flex-wrap">
+      {/* Outcome filter tabs */}
+      <div className="flex gap-1 bg-gray-100 rounded-lg p-1 mb-5 w-fit flex-wrap">
         {TABS.map(([key, label]) => (
           <button key={key} onClick={() => setTab(key)}
             className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${tab === key ? 'bg-white text-[#262367] shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>
-            {label} <span className="text-gray-400">({counts[key]})</span>
+            {label} <span className="text-gray-400">({globalCounts[key]})</span>
           </button>
         ))}
       </div>
 
-      <div className="bg-white rounded-2xl border border-gray-100 overflow-hidden">
-        {filtered.length === 0 ? (
-          <p className="text-center py-16 text-gray-400 text-sm">No records in this category.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-gray-50 border-b border-gray-100">
-                <tr>
-                  {['Booking ID', 'Student', 'Facility', 'Date', 'Time', 'Outcome', 'Resolved'].map(h => (
-                    <th key={h} className="text-left px-5 py-3.5 text-xs font-bold text-gray-500 uppercase tracking-wider whitespace-nowrap">{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-50">
-                {filtered.map(b => (
-                  <tr key={b.firestoreId || b.id} className="hover:bg-gray-50/50 align-top">
-                    <td className="px-5 py-4 font-mono text-xs font-bold text-[#262367] whitespace-nowrap">{b.id || '—'}</td>
-                    <td className="px-5 py-4 whitespace-nowrap">
-                      <p className="font-medium text-gray-900">{b.student_name || b.name || '—'}</p>
-                      {b.student_id && <p className="text-[11px] text-gray-400 font-mono">{b.student_id}</p>}
-                    </td>
-                    <td className="px-5 py-4 text-gray-600 whitespace-nowrap">{b.room_name || b.facility || '—'}</td>
-                    <td className="px-5 py-4 text-gray-500 text-xs whitespace-nowrap">{b.date || b.booking_date || '—'}</td>
-                    <td className="px-5 py-4 text-gray-500 text-xs whitespace-nowrap">{b.time || '—'}</td>
-                    <td className="px-5 py-4">
-                      {badgeFor(b._cat)}
-                      {b._cat === 'rejected' && b.rejection_reason && (
-                        <p className="text-[10px] text-gray-400 mt-1 max-w-[220px] italic" title={b.rejection_reason}>"{b.rejection_reason}"</p>
+      {history.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-gray-100 py-20 text-center">
+          <Archive className="w-12 h-12 text-gray-200 mx-auto mb-3" />
+          <p className="text-sm font-medium text-gray-400">No history yet</p>
+          <p className="text-xs text-gray-300 mt-1">Completed, cancelled, and no-show bookings appear here</p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {sortedMonthKeys.map(monthKey => {
+            const monthBookings = monthMap[monthKey]
+            const isExpanded = expandedMonths.has(monthKey)
+            const isCurrent = monthKey === currentMonthKey
+
+            // Filter within this month
+            const filtered = monthBookings.filter(b => {
+              if (tab !== 'all' && b._cat !== tab) return false
+              if (!q) return true
+              return (
+                (b.student_name || b.name || '').toLowerCase().includes(q) ||
+                (b.student_id || '').toLowerCase().includes(q) ||
+                (b.id || '').toLowerCase().includes(q) ||
+                (b.room_name || b.facility || '').toLowerCase().includes(q)
+              )
+            })
+
+            const monthCounts = {
+              done: monthBookings.filter(b => b._cat === 'done').length,
+              cancelled: monthBookings.filter(b => b._cat === 'cancelled').length,
+              rejected: monthBookings.filter(b => b._cat === 'rejected').length,
+              noshow: monthBookings.filter(b => b._cat === 'noshow').length,
+            }
+
+            return (
+              <div key={monthKey} className="bg-white rounded-2xl border border-gray-100 overflow-hidden">
+                {/* Month folder header */}
+                <button onClick={() => toggleMonth(monthKey)}
+                  className="w-full flex items-center gap-3 px-5 py-4 hover:bg-gray-50/70 transition-colors text-left">
+                  <div className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${isCurrent ? 'bg-[#262367]' : 'bg-gray-100'}`}>
+                    <Folder className={`w-4 h-4 ${isCurrent ? 'text-[#F5C900]' : 'text-gray-500'}`} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className={`text-sm font-bold ${isCurrent ? 'text-[#262367]' : 'text-gray-800'}`}>
+                        {fmtMonthLabel(monthKey)}
+                      </span>
+                      {isCurrent && (
+                        <span className="px-2 py-0.5 rounded-full bg-[#F5C900] text-[#262367] text-[10px] font-extrabold uppercase tracking-wide">Current</span>
                       )}
-                    </td>
-                    <td className="px-5 py-4 text-gray-400 text-xs whitespace-nowrap">{fmtWhen(b)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+                    </div>
+                    <div className="flex items-center gap-2 mt-1 flex-wrap">
+                      <span className="text-xs text-gray-400">{monthBookings.length} records</span>
+                      {monthCounts.done > 0 && <span className="text-[10px] font-semibold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded">{monthCounts.done} done</span>}
+                      {monthCounts.cancelled > 0 && <span className="text-[10px] font-semibold text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">{monthCounts.cancelled} cancelled</span>}
+                      {monthCounts.rejected > 0 && <span className="text-[10px] font-semibold text-orange-600 bg-orange-50 px-1.5 py-0.5 rounded">{monthCounts.rejected} rejected</span>}
+                      {monthCounts.noshow > 0 && <span className="text-[10px] font-semibold text-red-500 bg-red-50 px-1.5 py-0.5 rounded">{monthCounts.noshow} no-show</span>}
+                    </div>
+                  </div>
+                  <ChevronRight className={`w-4 h-4 text-gray-400 transition-transform flex-shrink-0 ${isExpanded ? 'rotate-90' : ''}`} />
+                </button>
+
+                {/* Month records table */}
+                {isExpanded && (
+                  <div className="border-t border-gray-100">
+                    {filtered.length === 0 ? (
+                      <p className="text-center py-10 text-gray-400 text-sm">
+                        {q || tab !== 'all' ? 'No records match the current filter.' : 'No records in this month.'}
+                      </p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                          <thead className="bg-gray-50/80 border-b border-gray-100">
+                            <tr>
+                              {['Booking ID', 'Student', 'Facility', 'Date', 'Time', 'Outcome', 'Resolved'].map(h => (
+                                <th key={h} className="text-left px-5 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider whitespace-nowrap">{h}</th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-gray-50">
+                            {filtered.map(b => (
+                              <tr key={b.firestoreId || b.id} className="hover:bg-gray-50/50 align-top">
+                                <td className="px-5 py-4 font-mono text-xs font-bold text-[#262367] whitespace-nowrap">{b.id || '—'}</td>
+                                <td className="px-5 py-4 whitespace-nowrap">
+                                  <p className="font-medium text-gray-900">{b.student_name || b.name || '—'}</p>
+                                  {b.student_id && <p className="text-[11px] text-gray-400 font-mono">{b.student_id}</p>}
+                                </td>
+                                <td className="px-5 py-4 text-gray-600 whitespace-nowrap">{b.room_name || b.facility || '—'}</td>
+                                <td className="px-5 py-4 text-gray-500 text-xs whitespace-nowrap">{b.date || b.booking_date || '—'}</td>
+                                <td className="px-5 py-4 text-gray-500 text-xs whitespace-nowrap">{b.time || '—'}</td>
+                                <td className="px-5 py-4">
+                                  {badgeFor(b._cat)}
+                                  {b._cat === 'rejected' && b.rejection_reason && (
+                                    <p className="text-[10px] text-gray-400 mt-1 max-w-[200px] italic truncate" title={b.rejection_reason}>"{b.rejection_reason}"</p>
+                                  )}
+                                </td>
+                                <td className="px-5 py-4 text-gray-400 text-xs whitespace-nowrap">{fmtWhen(b)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
 
+
 // ─────────────────────────────────────────────────────────────
 // REGISTRY
 // ─────────────────────────────────────────────────────────────
+
+const PROGRAMS = [
+  'BSIT',
+  'BSCS',
+  'BSIS',
+  'BSCE',
+  'BSEE',
+  'BSME',
+  'BSBA',
+  'BSA',
+  'BSHM',
+  'BSTM',
+  'BSN',
+  'BS Pharmacy',
+  'BSCRIM',
+  'BSED',
+  'BEED',
+  'AB Psychology',
+  'Juris Doctor',
+  'SHS',
+]
 
 const DEPARTMENTS = [
   'College of Computer Studies',
@@ -1287,16 +2059,16 @@ const DEPARTMENTS = [
 function Registry({ setAlertConfig }) {
 
   const [tab, setTab] = useState('list')
-  const [selectedDept, setSelectedDept] = useState('all')
+  const [selectedProgram, setSelectedProgram] = useState('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [shownPasswords, setShownPasswords] = useState(new Set())
   const [passwordModal, setPasswordModal] = useState(null)
   const [manualPassword, setManualPassword] = useState('')
   const [savingPassword, setSavingPassword] = useState(false)
   const [showManualPass, setShowManualPass] = useState(false)
-  const [deptModal, setDeptModal] = useState(null)
-  const [deptValue, setDeptValue] = useState('')
-  const [savingDept, setSavingDept] = useState(false)
+  const [programModal, setProgramModal] = useState(null)
+  const [programValue, setProgramValue] = useState('')
+  const [savingProgram, setSavingProgram] = useState(false)
   // student_credentials: { [uid]: string } — stored separately from user docs
   const [credentialsMap, setCredentialsMap] = useState({})
 
@@ -1322,9 +2094,18 @@ function Registry({ setAlertConfig }) {
     setSavingPassword(true)
     try {
       const userDoc = registeredDocs.find(u => u.student_id === passwordModal.student_id)
-      if (!userDoc) throw new Error('User document not found')
-      // Store in student_credentials collection — NOT in the user doc
-      await setDoc(doc(db, 'student_credentials', userDoc.uid), { password: manualPassword.trim() })
+      if (userDoc) {
+        // Store in student_credentials collection — NOT in the user doc
+        await setDoc(doc(db, 'student_credentials', userDoc.uid), { password: manualPassword.trim() })
+      }
+      // Also update in csv_data if present
+      const csvRow = csvData.find(c => c.student_id === passwordModal.student_id)
+      if (csvRow) {
+        await updateDoc(doc(db, 'csv_data', csvRow.firestoreId), {
+          student_password: manualPassword.trim(),
+          password: manualPassword.trim()
+        })
+      }
       setPasswordModal(null)
       setManualPassword('')
       setShowManualPass(false)
@@ -1360,25 +2141,26 @@ function Registry({ setAlertConfig }) {
       setAlertConfig({ type: 'alert', title: 'Error', message: 'Failed to send password.' })
     }
   }
-  async function handleSaveDepartment() {
-    if (!deptModal) return
-    setSavingDept(true)
+  async function handleSaveProgram() {
+    if (!programModal) return
+    setSavingProgram(true)
+    const cleanProgram = programValue.trim()
     try {
-      const userDoc = registeredDocs.find(u => u.student_id === deptModal.student_id)
+      const userDoc = registeredDocs.find(u => u.student_id === programModal.student_id)
       if (userDoc) {
-        await updateDoc(doc(db, 'users', userDoc.uid), { department: deptValue })
+        await updateDoc(doc(db, 'users', userDoc.uid), { program: cleanProgram })
       }
-      const csvRow = csvData.find(c => c.student_id === deptModal.student_id)
+      const csvRow = csvData.find(c => c.student_id === programModal.student_id)
       if (csvRow) {
-        await updateDoc(doc(db, 'csv_data', csvRow.firestoreId), { department: deptValue })
+        await updateDoc(doc(db, 'csv_data', csvRow.firestoreId), { program: cleanProgram })
       }
-      setDeptModal(null)
-      setDeptValue('')
+      setProgramModal(null)
+      setProgramValue('')
     } catch (err) {
       console.error(err)
-      setAlertConfig({ type: 'alert', title: 'Error', message: 'Failed to save department. Please try again.' })
+      setAlertConfig({ type: 'alert', title: 'Error', message: 'Failed to save program. Please try again.' })
     } finally {
-      setSavingDept(false)
+      setSavingProgram(false)
     }
   }
 
@@ -1387,7 +2169,8 @@ function Registry({ setAlertConfig }) {
   const [registeredDocs, setRegisteredDocs] = useState([])
   const [uploading, setUploading] = useState(false)
   const [uploadResult, setUploadResult] = useState(null)
-  const [newStudent, setNewStudent] = useState({ student_id: '', name: '', email: '', department: '' })
+  const [newStudent, setNewStudent] = useState({ student_id: '', name: '', email: '', department: '', password: '' })
+  const [showAddPass, setShowAddPass] = useState(false)
   const [adding, setAdding] = useState(false)
   const [msg, setMsg] = useState('')
 
@@ -1407,40 +2190,100 @@ function Registry({ setAlertConfig }) {
     return () => { unsubCsv(); unsubUsers() }
   }, [])
 
+  // RFC 4180-compliant CSV parser — handles quoted commas, CRLF, escaped double-quotes
+  function parseCSV(text) {
+    const rows = []
+    let row = [], cell = '', inQuotes = false
+    const push = () => { row.push(cell); cell = '' }
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i], next = text[i + 1]
+      if (inQuotes) {
+        if (ch === '"' && next === '"') { cell += '"'; i++ }
+        else if (ch === '"') inQuotes = false
+        else cell += ch
+      } else {
+        if (ch === '"') { inQuotes = true }
+        else if (ch === ',') { push() }
+        else if (ch === '\r' && next === '\n') { push(); rows.push(row); row = []; i++ }
+        else if (ch === '\n' || ch === '\r') { push(); rows.push(row); row = [] }
+        else cell += ch
+      }
+    }
+    push(); if (row.length > 0 && row.some(c => c !== '')) rows.push(row)
+    return rows
+  }
+
   async function handleCSVUpload(e) {
     const file = e.target.files[0]
     if (!file) return
     setUploading(true)
     setUploadResult(null)
+    try {
+      const text = await file.text()
+      const allRows = parseCSV(text)
+      if (allRows.length < 2) { setUploadResult({ error: 'File has no data rows.' }); setUploading(false); return }
 
-    const text = await file.text()
-    const lines = text.split('\n').map(l => l.trim()).filter(Boolean)
-    if (lines.length < 2) { setUploading(false); return }
+      const rawHeaders = allRows[0].map(h => h.trim().toLowerCase().replace(/[\s-]/g, '_'))
+      const dataRows = allRows.slice(1).filter(r => r.some(c => c.trim()))
 
-    const headers = lines[0].split(',').map(h => h.trim().toLowerCase().replace(/\s+/g, '_'))
-    let added = 0, skipped = 0
+      // Detect column indices
+      const col = (aliases) => aliases.map(a => rawHeaders.indexOf(a)).find(i => i >= 0) ?? -1
+      const idxId   = col(['student_id','id','studentid','student id'])
+      const idxName = col(['name','full_name','fullname','student_name'])
+      const idxEmail= col(['email','email_address'])
+      const idxProg = col(['program','course','degree','strand','program_code'])
+      const idxDept = col(['department','college','dept'])
 
-    for (let i = 1; i < lines.length; i++) {
-      const values = lines[i].split(',').map(v => v.trim().replace(/^"|"$/g, ''))
-      const row = {}
-      headers.forEach((h, idx) => { row[h] = values[idx] || '' })
+      if (idxId === -1) { setUploadResult({ error: 'CSV is missing a student_id column.' }); setUploading(false); return }
 
-      const sid = row.student_id || row.id || row.studentid
-      if (!sid) { skipped++; continue }
+      // Parse rows into objects
+      const parsedRows = dataRows.map(r => ({
+        student_id: (r[idxId] || '').trim(),
+        name:       idxName  >= 0 ? (r[idxName]  || '').trim() : '',
+        email:      idxEmail >= 0 ? (r[idxEmail] || '').trim() : '',
+        program:    idxProg  >= 0 ? (r[idxProg]  || '').trim() : '',
+        department: idxDept  >= 0 ? (r[idxDept]  || '').trim() : '',
+      }))
 
-      const exists = csvData.find(c => c.student_id === sid)
-      if (exists) { skipped++; continue }
+      let added = 0, updated = 0, skipped = 0, invalid = 0
+      const existingIds = new Set(csvData.map(c => c.student_id))
 
-      await addDoc(collection(db, 'csv_data'), {
-        student_id: sid,
-        name: row.name || row.full_name || '',
-        email: row.email || '',
-        department: row.department || '',
-      })
-      added++
+      // Write in batches of up to 499
+      const { writeBatch } = await import('firebase/firestore')
+      let batch = writeBatch(db)
+      let batchCount = 0
+      const flushBatch = async () => { if (batchCount > 0) { await batch.commit(); batch = writeBatch(db); batchCount = 0 } }
+
+      for (const row of parsedRows) {
+        if (!row.student_id) { invalid++; continue }
+        if (existingIds.has(row.student_id)) {
+          // Update name/program/dept/email if changed
+          const existing = csvData.find(c => c.student_id === row.student_id)
+          const changed = (row.name && row.name !== existing.name) || (row.program && row.program !== existing.program) || (row.department && row.department !== existing.department) || (row.email && row.email !== existing.email)
+          if (changed) {
+            const ref = doc(db, 'csv_data', existing.firestoreId)
+            const patch = {}
+            if (row.name && row.name !== existing.name) patch.name = row.name
+            if (row.program && row.program !== existing.program) patch.program = row.program
+            if (row.department && row.department !== existing.department) patch.department = row.department
+            if (row.email && row.email !== existing.email) patch.email = row.email
+            batch.update(ref, patch)
+            batchCount++; updated++
+          } else { skipped++ }
+        } else {
+          const ref = doc(collection(db, 'csv_data'))
+          batch.set(ref, { student_id: row.student_id, name: row.name, email: row.email, program: row.program, department: row.department })
+          existingIds.add(row.student_id)
+          batchCount++; added++
+        }
+        if (batchCount >= 499) await flushBatch()
+      }
+      await flushBatch()
+      setUploadResult({ added, updated, skipped, invalid, total: parsedRows.length })
+    } catch (err) {
+      console.error('CSV import error:', err)
+      setUploadResult({ error: err.message || 'Import failed. Check file format.' })
     }
-
-    setUploadResult({ added, skipped })
     setUploading(false)
     e.target.value = ''
   }
@@ -1448,18 +2291,67 @@ function Registry({ setAlertConfig }) {
   async function handleAddStudent(e) {
     e.preventDefault()
     setMsg('')
-    const exists = csvData.find(c => c.student_id === newStudent.student_id)
-    if (exists) { setMsg('Student ID already in registry.'); return }
+    const cleanId = (newStudent.student_id || '').trim()
+    if (!cleanId) { setMsg('Student ID is required.'); return }
+    const exists = csvData.find(c => c.student_id === cleanId) || registeredDocs.find(u => u.student_id === cleanId)
+    if (exists) { setMsg('Student ID already in registry or student accounts.'); return }
     setAdding(true)
-    await addDoc(collection(db, 'csv_data'), {
-      student_id: newStudent.student_id,
-      name: newStudent.name,
-      email: newStudent.email || '',
-      department: newStudent.department || '',
-    })
-    setNewStudent({ student_id: '', name: '', email: '', department: '' })
-    setMsg('Student added to registry.')
-    setAdding(false)
+    try {
+      const email = (newStudent.email || '').trim() || `${cleanId.toLowerCase().replace(/[^a-z0-9]/g, '')}@uspf.edu.ph`
+      const password = (newStudent.password || '').trim()
+
+      let createdUid = null
+      if (password && email) {
+        try {
+          const tempApp = initializeApp(firebaseConfig, 'tempProvision-' + Date.now())
+          const tempAuth = getAuth(tempApp)
+          const cred = await createUserWithEmailAndPassword(tempAuth, email, password)
+          createdUid = cred.user.uid
+          await signOut(tempAuth)
+          deleteApp(tempApp).catch(() => {})
+        } catch (authErr) {
+          console.warn('Auth account creation note:', authErr.message)
+        }
+      }
+
+      if (createdUid) {
+        await setDoc(doc(db, 'users', createdUid), {
+          student_id: cleanId,
+          name: (newStudent.name || '').trim() || 'Student',
+          email,
+          program: (newStudent.program || '').trim(),
+          department: newStudent.department || '',
+          role: 'student',
+          status: 'ACTIVE',
+          strike_count: 0,
+          created_at: serverTimestamp(),
+        })
+        await setDoc(doc(db, 'student_credentials', createdUid), {
+          password: password,
+          updated_at: serverTimestamp(),
+        })
+      }
+
+      await addDoc(collection(db, 'csv_data'), {
+        student_id: cleanId,
+        name: (newStudent.name || '').trim(),
+        email: (newStudent.email || '').trim(),
+        program: (newStudent.program || '').trim(),
+        department: newStudent.department || '',
+        student_password: password || '',
+        password: password || '',
+        created_at: serverTimestamp(),
+      })
+
+      setNewStudent({ student_id: '', name: '', email: '', program: '', department: '', password: '' })
+      setShowAddPass(false)
+      setMsg(createdUid ? 'Student account created and activated with password!' : 'Student added to registry with password.')
+    } catch (err) {
+      console.error('Failed to add student:', err)
+      setMsg('Failed to add student: ' + err.message)
+    } finally {
+      setAdding(false)
+    }
   }
 
   function handleRemove(firestoreId) {
@@ -1571,27 +2463,63 @@ function Registry({ setAlertConfig }) {
 
       {/* ── Upload CSV ── */}
       {tab === 'upload' && (
-        <div className="bg-white rounded-2xl border border-gray-100 p-8 max-w-xl">
+        <div className="bg-white rounded-2xl border border-gray-100 p-8 max-w-2xl">
           <h3 className="font-bold text-gray-900 mb-1">Bulk Import from CSV</h3>
-          <p className="text-sm text-gray-500 mb-4">CSV must have a <code className="bg-gray-100 px-1 rounded text-xs">student_id</code> column. Optional: <code className="bg-gray-100 px-1 rounded text-xs">name</code>, <code className="bg-gray-100 px-1 rounded text-xs">email</code></p>
-          <div className="mb-6 bg-gray-50 rounded-xl p-4 font-mono text-xs text-gray-500 leading-relaxed">
-            student_id,name,email<br />
-            2023-00001,Juan dela Cruz,juan@uspf.edu.ph<br />
-            2023-00002,Maria Santos,maria@uspf.edu.ph
+          <p className="text-sm text-gray-500 mb-4">
+            Required column: <code className="bg-gray-100 px-1 rounded text-xs">student_id</code> — Optional:
+            <code className="bg-gray-100 px-1 rounded text-xs ml-1">name</code>,
+            <code className="bg-gray-100 px-1 rounded text-xs ml-1">email</code>,
+            <code className="bg-gray-100 px-1 rounded text-xs ml-1">department</code>.
+            Quoted fields with commas are supported. Duplicate IDs are skipped.
+          </p>
+
+          {/* Format example */}
+          <div className="mb-5 bg-gray-50 rounded-xl p-4 font-mono text-xs text-gray-500 leading-relaxed border border-gray-100">
+            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">Example format</p>
+            student_id,name,email,department<br />
+            2023-00001,"Juan dela Cruz",juan@uspf.edu.ph,College of Computer Studies<br />
+            2023-00002,"Maria, Santos",maria@uspf.edu.ph,College of Engineering
           </div>
-          <label className={`flex flex-col items-center justify-center w-full h-32 border-2 border-dashed rounded-xl cursor-pointer transition ${uploading ? 'border-gray-200 bg-gray-50 cursor-not-allowed' : 'border-[#262367]/30 hover:border-[#262367] hover:bg-[#262367]/5'}`}>
+
+          {/* Drop zone */}
+          <label className={`flex flex-col items-center justify-center w-full h-36 border-2 border-dashed rounded-xl cursor-pointer transition ${
+            uploading ? 'border-gray-200 bg-gray-50 cursor-not-allowed' : 'border-[#262367]/30 hover:border-[#262367] hover:bg-[#262367]/5'
+          }`}>
             {uploading
-              ? <Clock className="w-8 h-8 text-gray-400 mb-2 animate-spin" />
+              ? <div className="w-8 h-8 border-3 border-[#262367]/20 border-t-[#262367] rounded-full animate-spin mb-3" />
               : <Upload className="w-8 h-8 text-[#262367]/40 mb-2" />}
-            <span className="text-sm font-semibold text-gray-600">{uploading ? 'Importing…' : 'Click to select CSV file'}</span>
-            <input type="file" accept=".csv" className="hidden" onChange={handleCSVUpload} disabled={uploading} />
+            <span className="text-sm font-semibold text-gray-600">{uploading ? 'Importing…' : 'Click to select .csv file'}</span>
+            <span className="text-xs text-gray-400 mt-1">RFC 4180 compliant — quoted commas supported</span>
+            <input type="file" accept=".csv,.txt" className="hidden" onChange={handleCSVUpload} disabled={uploading} />
           </label>
+
+          {/* Result panel */}
           {uploadResult && (
-            <div className="mt-4 p-4 bg-green-50 rounded-xl text-sm">
-              <p className="font-bold text-green-700 mb-1">Import Complete</p>
-              <p className="text-green-600 flex items-center gap-1.5"><CheckCircle2 className="w-3.5 h-3.5" /> Added: {uploadResult.added} students</p>
-              <p className="text-gray-500 mt-1">Skipped (already in registry): {uploadResult.skipped}</p>
-            </div>
+            uploadResult.error ? (
+              <div className="mt-5 p-4 bg-red-50 border border-red-100 rounded-xl">
+                <p className="font-bold text-red-700 mb-1 flex items-center gap-2"><AlertCircle className="w-4 h-4" /> Import Failed</p>
+                <p className="text-sm text-red-600">{uploadResult.error}</p>
+              </div>
+            ) : (
+              <div className="mt-5 p-4 bg-green-50 border border-green-100 rounded-xl">
+                <p className="font-bold text-green-700 mb-3 flex items-center gap-2"><CheckCircle2 className="w-4 h-4" /> Import Complete — {uploadResult.total} rows processed</p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {[
+                    { label: 'Added', value: uploadResult.added, color: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
+                    { label: 'Updated', value: uploadResult.updated, color: 'text-blue-700 bg-blue-50 border-blue-200' },
+                    { label: 'Skipped', value: uploadResult.skipped, color: 'text-gray-600 bg-gray-100 border-gray-200' },
+                    { label: 'Invalid', value: uploadResult.invalid, color: 'text-red-600 bg-red-50 border-red-200' },
+                  ].map(({ label, value, color }) => (
+                    <div key={label} className={`rounded-lg border px-3 py-2 text-center ${color}`}>
+                      <p className="text-xl font-bold tabular-nums">{value}</p>
+                      <p className="text-[11px] font-semibold mt-0.5">{label}</p>
+                    </div>
+                  ))}
+                </div>
+                {uploadResult.invalid > 0 && <p className="text-xs text-red-500 mt-2">Invalid rows are missing a student_id and were skipped.</p>}
+                {uploadResult.updated > 0 && <p className="text-xs text-blue-500 mt-1">Updated rows had changed name, email, or department in existing records.</p>}
+              </div>
+            )
           )}
         </div>
       )}
@@ -1601,12 +2529,16 @@ function Registry({ setAlertConfig }) {
         <div className="bg-white rounded-2xl border border-gray-100 p-8 max-w-md">
           <h3 className="font-bold text-gray-900 mb-6">Add Individual Student</h3>
           {msg && (
-            <div className={`mb-4 p-3 rounded-xl text-sm font-medium flex items-center gap-2 ${msg.includes('added') ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-600'}`}>
-              {msg.includes('added') ? <CheckCircle2 className="w-4 h-4 flex-shrink-0" /> : <AlertCircle className="w-4 h-4 flex-shrink-0" />}
+            <div className={`mb-4 p-3 rounded-xl text-sm font-medium flex items-center gap-2 ${msg.includes('added') || msg.includes('created') ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-600'}`}>
+              {msg.includes('added') || msg.includes('created') ? <CheckCircle2 className="w-4 h-4 flex-shrink-0" /> : <AlertCircle className="w-4 h-4 flex-shrink-0" />}
               {msg}
             </div>
           )}
           <form onSubmit={handleAddStudent} className="space-y-4">
+            {/* Decoys to prevent browser autofill */}
+            <input type="text" autoComplete="username" aria-hidden="true" style={{ display: 'none' }} readOnly tabIndex={-1} />
+            <input type="password" autoComplete="current-password" aria-hidden="true" style={{ display: 'none' }} readOnly tabIndex={-1} />
+
             {[
               { key: 'student_id', label: 'Student ID', placeholder: '2023-00001', required: true },
               { key: 'name', label: 'Full Name', placeholder: 'Juan dela Cruz', required: false },
@@ -1624,6 +2556,19 @@ function Registry({ setAlertConfig }) {
               </div>
             ))}
             <div>
+              <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5">Program (e.g. BSIT, BSCS, BSN)</label>
+              <input
+                list="uspf-programs-list"
+                value={newStudent.program || ''}
+                onChange={e => setNewStudent(p => ({ ...p, program: e.target.value }))}
+                placeholder="Select or type program…"
+                className="w-full px-4 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-sm focus:outline-none focus:ring-2 focus:ring-[#262367]"
+              />
+              <datalist id="uspf-programs-list">
+                {PROGRAMS.map(pr => <option key={pr} value={pr} />)}
+              </datalist>
+            </div>
+            <div>
               <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5">Department (optional)</label>
               <select
                 value={newStudent.department}
@@ -1636,6 +2581,47 @@ function Registry({ setAlertConfig }) {
                 ))}
               </select>
             </div>
+
+            {/* Password input with Generate and Toggle */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider">Account Password (Optional)</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#'
+                    let pw = ''
+                    for (let i = 0; i < 10; i++) pw += chars[Math.floor(Math.random() * chars.length)]
+                    setNewStudent(p => ({ ...p, password: pw }))
+                    setShowAddPass(true)
+                  }}
+                  className="flex items-center gap-1 text-[11px] font-bold text-[#262367] hover:text-[#35318c] transition"
+                >
+                  <RefreshCw size={11} /> Generate
+                </button>
+              </div>
+              <div className="relative">
+                <input
+                  type={showAddPass ? 'text' : 'password'}
+                  value={newStudent.password || ''}
+                  onChange={e => setNewStudent(p => ({ ...p, password: e.target.value }))}
+                  placeholder="Set initial password (e.g. Welcome123!)"
+                  autoComplete="new-password"
+                  className="w-full pl-4 pr-10 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-sm focus:outline-none focus:ring-2 focus:ring-[#262367]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowAddPass(p => !p)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition"
+                >
+                  {showAddPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+              <p className="text-[11px] text-gray-400 mt-1">
+                Enter or generate a password. The student can use this password to log in.
+              </p>
+            </div>
+
             <button type="submit" disabled={adding}
               className="w-full bg-[#262367] text-white py-3 rounded-xl font-semibold text-sm hover:bg-[#35318c] transition disabled:opacity-50">
               {adding ? 'Adding…' : 'Add to Registry'}
@@ -1653,12 +2639,12 @@ function Registry({ setAlertConfig }) {
             ...csvUser,
             name: registeredUser ? registeredUser.name : csvUser.name,
             email: registeredUser ? registeredUser.email : csvUser.email,
+            program: registeredUser?.program || csvUser.program || registeredUser?.course || csvUser.course || '',
             department: registeredUser?.department || csvUser.department || '',
-            // Read from new secure collection first, fall back to legacy field
-            // on the user doc until migration runs.
+            // Read from new secure collection first, fall back to csvUser password or legacy field
             student_password: registeredUser
-              ? (credentialsMap[registeredUser.uid] || registeredUser.student_password || null)
-              : null
+              ? (credentialsMap[registeredUser.uid] || registeredUser.student_password || csvUser.student_password || csvUser.password || null)
+              : (csvUser.student_password || csvUser.password || null)
           }
         })
 
@@ -1669,6 +2655,7 @@ function Registry({ setAlertConfig }) {
               student_id: user.student_id,
               name: user.name,
               email: user.email,
+              program: user.program || user.course || '',
               department: user.department || '',
               student_password: credentialsMap[user.uid] || user.student_password || null,
               isUsersOnly: true
@@ -1676,37 +2663,33 @@ function Registry({ setAlertConfig }) {
           }
         })
 
-        // Department counts for folder badges
-        const deptCounts = combinedData.reduce((acc, s) => {
-          const k = s.department || 'Unassigned'
+        // Program counts for folder badges (separate folder for each program, not department)
+        const programCounts = combinedData.reduce((acc, s) => {
+          const k = (s.program || '').trim() || 'Unassigned'
           acc[k] = (acc[k] || 0) + 1
           return acc
         }, {})
 
-        // Filter by department + search query
+        // Build complete ordered list of program folders (default PROGRAMS + any custom programs in data)
+        const dynamicPrograms = Array.from(new Set([
+          ...PROGRAMS,
+          ...combinedData.map(s => (s.program || '').trim()).filter(Boolean),
+        ]))
+
+        // Filter by program + search query
         const q = searchQuery.trim().toLowerCase()
         const filtered = combinedData.filter(s => {
-          const deptMatch = selectedDept === 'all' ? true : s.department === selectedDept
-          if (!deptMatch) return false
+          const sProg = (s.program || '').trim() || 'Unassigned'
+          const progMatch = selectedProgram === 'all' ? true : sProg === selectedProgram
+          if (!progMatch) return false
           if (!q) return true
           return (
             (s.student_id || '').toLowerCase().includes(q) ||
             (s.name || '').toLowerCase().includes(q) ||
-            (s.email || '').toLowerCase().includes(q)
+            (s.email || '').toLowerCase().includes(q) ||
+            (s.program || '').toLowerCase().includes(q)
           )
         })
-
-        const DEPT_ABBR = {
-          'College of Computer Studies': 'CCS',
-          'College of Engineering': 'COE',
-          'College of Business Administration': 'CBA',
-          'College of Arts and Sciences': 'CAS',
-          'College of Education': 'CED',
-          'College of Health and Sciences': 'CHS',
-          'College of Criminal Justice': 'CCJ',
-          'College of Hospitality Management': 'CHM',
-          'Senior High School': 'SHS',
-        }
 
         return (
           <div className="space-y-5">
@@ -1714,7 +2697,7 @@ function Registry({ setAlertConfig }) {
             <div className="flex items-center justify-between gap-4 flex-wrap">
               <div>
                 <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Browse by</p>
-                <h3 className="text-lg font-bold text-gray-900 mt-0.5">School Departments</h3>
+                <h3 className="text-lg font-bold text-gray-900 mt-0.5">Academic Programs</h3>
               </div>
               <div className="relative w-full sm:w-80">
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
@@ -1722,7 +2705,7 @@ function Registry({ setAlertConfig }) {
                   type="text"
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
-                  placeholder="Search by ID, name, or email…"
+                  placeholder="Search by ID, name, program, or email…"
                   autoComplete="off"
                   autoCorrect="off"
                   spellCheck="false"
@@ -1737,29 +2720,30 @@ function Registry({ setAlertConfig }) {
               </div>
             </div>
 
-            {/* Department folder grid */}
-            <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-10 gap-2">
+            {/* Program folder grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2">
               {[
                 { key: 'all', label: 'All Students', abbr: 'ALL', count: combinedData.length },
-                ...DEPARTMENTS.map(d => ({ key: d, label: d, abbr: DEPT_ABBR[d] || d.slice(0, 3).toUpperCase(), count: deptCounts[d] || 0 })),
+                ...dynamicPrograms.map(pr => ({ key: pr, label: pr, abbr: pr, count: programCounts[pr] || 0 })),
+                ...(programCounts['Unassigned'] ? [{ key: 'Unassigned', label: 'Unassigned Program', abbr: 'Unassigned', count: programCounts['Unassigned'] }] : []),
               ].map(({ key, label, abbr, count }) => {
-                const active = selectedDept === key
+                const active = selectedProgram === key
                 return (
                   <button
                     key={key}
-                    onClick={() => setSelectedDept(key)}
+                    onClick={() => setSelectedProgram(key)}
                     title={label}
                     className={`group flex flex-col items-center justify-center text-center px-2 py-2.5 rounded-lg border transition-all ${active
                       ? 'bg-[#262367] border-[#262367] shadow-sm'
                       : 'bg-white border-gray-200 hover:border-[#262367]/40'
                       }`}
                   >
-                    <div className="flex items-center gap-1.5 mb-0.5">
-                      <Folder className={`w-3.5 h-3.5 ${active ? 'text-[#F5C900]' : 'text-[#262367]'}`} />
-                      <span className={`text-[11px] font-bold tracking-wider ${active ? 'text-[#F5C900]' : 'text-gray-700'}`}>
+                    <div className="flex items-center gap-1.5 mb-0.5 max-w-full">
+                      <Folder className={`w-3.5 h-3.5 flex-shrink-0 ${active ? 'text-[#F5C900]' : 'text-[#262367]'}`} />
+                      <span className={`text-[11px] font-bold tracking-wider truncate ${active ? 'text-[#F5C900]' : 'text-gray-700'}`}>
                         {abbr}
                       </span>
-                      <span className={`text-[9px] font-bold px-1 rounded ${active ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-500'
+                      <span className={`text-[9px] font-bold px-1 rounded flex-shrink-0 ${active ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-500'
                         }`}>
                         {count}
                       </span>
@@ -1773,7 +2757,7 @@ function Registry({ setAlertConfig }) {
               <div className="px-5 py-3.5 bg-gray-50 border-b border-gray-100 flex items-center justify-between">
                 <p className="text-sm font-bold text-gray-700">
                   {filtered.length} showing
-                  {selectedDept !== 'all' && <span className="text-gray-400 font-normal"> · {selectedDept}</span>}
+                  {selectedProgram !== 'all' && <span className="text-gray-400 font-normal"> · {selectedProgram}</span>}
                   {q && <span className="text-gray-400 font-normal"> · "{searchQuery}"</span>}
                 </p>
                 <p className="text-xs text-gray-400">{combinedData.length} total · {registeredIds.size} registered</p>
@@ -1789,7 +2773,7 @@ function Registry({ setAlertConfig }) {
                   <table className="w-full text-sm">
                     <thead>
                       <tr>
-                        {['Student ID', 'Name', 'Department', 'Email', 'Password', 'Registration', 'Actions'].map(h => (
+                        {['Student ID', 'Name', 'Program', 'Email', 'Password', 'Registration', 'Actions'].map(h => (
                           <th key={h} className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider whitespace-nowrap">{h}</th>
                         ))}
                       </tr>
@@ -1806,13 +2790,13 @@ function Registry({ setAlertConfig }) {
                             <td className="px-4 py-3 font-medium text-gray-900 whitespace-nowrap">{s.name || '—'}</td>
                             <td className="px-4 py-3 text-gray-600 text-xs whitespace-nowrap">
                               <button
-                                onClick={() => { setDeptModal(s); setDeptValue(s.department || '') }}
-                                title="Click to edit department"
+                                onClick={() => { setProgramModal(s); setProgramValue(s.program || '') }}
+                                title="Click to assign or edit program"
                                 className="inline-flex items-center gap-1.5 rounded-md hover:ring-1 hover:ring-[#262367]/30 transition"
                               >
-                                {s.department
+                                {s.program
                                   ? <span className="inline-flex items-center gap-1.5 text-[#262367] font-semibold bg-[#262367]/5 px-1.5 py-0.5 rounded whitespace-nowrap">
-                                    <Folder className="w-3 h-3" /> {DEPT_ABBR[s.department] || s.department}
+                                    <Folder className="w-3 h-3" /> {s.program}
                                   </span>
                                   : <span className="text-blue-600 font-semibold flex items-center gap-1 whitespace-nowrap"><Folder className="w-3 h-3" /> Assign</span>}
                               </button>
@@ -1820,26 +2804,24 @@ function Registry({ setAlertConfig }) {
                             <td className="px-4 py-3 text-gray-500 text-xs whitespace-nowrap">{s.email || '—'}</td>
                             <td className="px-4 py-3 whitespace-nowrap">
                               {s.student_password ? (
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-mono text-xs text-gray-800 select-all">
-                                    {shownPasswords.has(s.student_id) ? s.student_password : '••••••••'}
+                                <button onClick={() => { setPasswordModal(s); setManualPassword(s.student_password); setShowManualPass(false) }}
+                                  className="group flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 transition">
+                                  <Key size={11} className="flex-shrink-0" />
+                                  <span className="text-[11px] font-bold">Password Set</span>
+                                  <span className="text-[10px] text-emerald-500 font-mono ml-1">
+                                    {shownPasswords.has(s.student_id) ? s.student_password : '••••'}
                                   </span>
-                                  <button onClick={() => togglePassword(s.student_id)}
-                                    className="text-gray-400 hover:text-gray-600 transition flex-shrink-0">
-                                    {shownPasswords.has(s.student_id) ? <EyeOff size={12} /> : <Eye size={12} />}
+                                  <button onClick={(e) => { e.stopPropagation(); togglePassword(s.student_id) }}
+                                    className="text-emerald-400 hover:text-emerald-600 transition ml-0.5 flex-shrink-0">
+                                    {shownPasswords.has(s.student_id) ? <EyeOff size={11} /> : <Eye size={11} />}
                                   </button>
-                                  <button onClick={() => { setPasswordModal(s); setManualPassword(s.student_password); setShowManualPass(false) }}
-                                    className="text-gray-300 hover:text-gray-500 transition flex-shrink-0" title="Edit password">
-                                    <Key size={11} />
-                                  </button>
-                                </div>
-                              ) : isRegistered ? (
-                                <button onClick={() => { setPasswordModal(s); setManualPassword(s.student_password || ''); setShowManualPass(false) }}
-                                  className="flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-800 transition">
-                                  <Key size={11} /> Set password
                                 </button>
                               ) : (
-                                <span className="text-[11px] text-gray-300">—</span>
+                                <button onClick={() => { setPasswordModal(s); setManualPassword(''); setShowManualPass(false) }}
+                                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 hover:bg-amber-100 transition">
+                                  <Key size={11} className="flex-shrink-0" />
+                                  <span className="text-[11px] font-bold">No Password</span>
+                                </button>
                               )}
                             </td>
                             <td className="px-4 py-3 whitespace-nowrap">
@@ -1885,39 +2867,41 @@ function Registry({ setAlertConfig }) {
         )
       })()}
 
-      {/* Assign / Edit Department Modal */}
-      {deptModal && (
+      {/* Assign / Edit Program Modal */}
+      {programModal && (
         <div className="fixed inset-0 bg-black/30 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl shadow-xl w-full max-w-sm border border-gray-200">
             <div className="px-6 py-4 border-b border-gray-100">
               <h3 className="text-sm font-semibold text-gray-900">
-                {deptModal.department ? 'Edit Department' : 'Assign Department'}
+                {programModal.program ? 'Edit Program' : 'Assign Program'}
               </h3>
-              <p className="text-xs text-gray-400 mt-0.5">{deptModal.name || '—'} · {deptModal.student_id}</p>
+              <p className="text-xs text-gray-400 mt-0.5">{programModal.name || '—'} · {programModal.student_id}</p>
             </div>
             <div className="p-6 space-y-4">
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1.5">School Department</label>
-                <select
-                  value={deptValue}
-                  onChange={e => setDeptValue(e.target.value)}
+                <label className="block text-xs font-medium text-gray-700 mb-1.5">Academic Program</label>
+                <input
+                  list="edit-uspf-programs-list"
+                  value={programValue}
+                  onChange={e => setProgramValue(e.target.value)}
+                  placeholder="e.g. BSIT, BSCS, BSBA, BSN…"
                   className="w-full px-3 py-2 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:ring-1 focus:ring-[#262367] focus:border-[#262367] transition"
                   autoFocus
-                >
-                  <option value="">— Unassigned —</option>
-                  {DEPARTMENTS.map(d => (
-                    <option key={d} value={d}>{d}</option>
+                />
+                <datalist id="edit-uspf-programs-list">
+                  {PROGRAMS.map(pr => (
+                    <option key={pr} value={pr} />
                   ))}
-                </select>
+                </datalist>
               </div>
               <div className="flex gap-3 pt-1">
-                <button onClick={() => { setDeptModal(null); setDeptValue('') }}
+                <button onClick={() => { setProgramModal(null); setProgramValue('') }}
                   className="flex-1 px-4 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50 transition">
                   Cancel
                 </button>
-                <button onClick={handleSaveDepartment} disabled={savingDept}
+                <button onClick={handleSaveProgram} disabled={savingProgram}
                   className="flex-1 px-4 py-2 rounded-lg bg-[#262367] text-white text-sm font-semibold hover:bg-[#35318c] transition disabled:opacity-50">
-                  {savingDept ? 'Saving…' : 'Save'}
+                  {savingProgram ? 'Saving…' : 'Save'}
                 </button>
               </div>
             </div>
@@ -1927,28 +2911,41 @@ function Registry({ setAlertConfig }) {
 
       {/* Set / Edit Password Modal */}
       {passwordModal && (
-        <div className="fixed inset-0 bg-black/30 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-sm border border-gray-200">
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm border border-gray-100">
             <div className="px-6 py-4 border-b border-gray-100">
-              <h3 className="text-sm font-semibold text-gray-900">
-                {passwordModal.student_password ? 'Edit Password' : 'Set Password'}
+              <h3 className="text-base font-bold text-gray-900">
+                {passwordModal.student_password ? 'Edit Cyberspace Password' : 'Set Cyberspace Password'}
               </h3>
-              <p className="text-xs text-gray-400 mt-0.5">{passwordModal.name} · {passwordModal.student_id}</p>
+              <p className="text-xs text-gray-400 mt-0.5">{passwordModal.name} · <span className="font-mono">{passwordModal.student_id}</span></p>
             </div>
             <div className="p-6 space-y-4">
-              {/* Hidden decoys — prevent browser from injecting admin credentials into the search bar */}
+              {/* Hidden decoys — prevent browser from injecting admin credentials */}
               <input type="text" autoComplete="username" aria-hidden="true" style={{ display: 'none' }} readOnly tabIndex={-1} />
               <input type="password" autoComplete="current-password" aria-hidden="true" style={{ display: 'none' }} readOnly tabIndex={-1} />
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1.5">Password</label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-semibold text-gray-700">Password</label>
+                  <button type="button"
+                    onClick={() => {
+                      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#'
+                      let pw = ''
+                      for (let i = 0; i < 10; i++) pw += chars[Math.floor(Math.random() * chars.length)]
+                      setManualPassword(pw)
+                      setShowManualPass(true)
+                    }}
+                    className="flex items-center gap-1 text-[11px] font-bold text-[#262367] hover:text-[#35318c] transition">
+                    <RefreshCw size={11} /> Generate
+                  </button>
+                </div>
                 <div className="relative">
                   <input
                     type={showManualPass ? 'text' : 'password'}
                     value={manualPassword}
                     onChange={e => setManualPassword(e.target.value)}
-                    placeholder="Enter password"
+                    placeholder="Enter or generate a password"
                     autoComplete="new-password"
-                    className="w-full pr-9 pl-3 py-2 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-1 focus:ring-[#262367] focus:border-[#262367] transition font-mono"
+                    className="w-full pr-9 pl-3 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-sm focus:outline-none focus:ring-1 focus:ring-[#262367] focus:border-[#262367] focus:bg-white transition font-mono"
                     autoFocus
                   />
                   <button type="button" onClick={() => setShowManualPass(v => !v)}
@@ -1956,15 +2953,37 @@ function Registry({ setAlertConfig }) {
                     {showManualPass ? <EyeOff size={14} /> : <Eye size={14} />}
                   </button>
                 </div>
+                {/* Password strength bar */}
+                {manualPassword && (() => {
+                  const len = manualPassword.length
+                  const hasUpper = /[A-Z]/.test(manualPassword)
+                  const hasNum = /[0-9]/.test(manualPassword)
+                  const hasSym = /[^A-Za-z0-9]/.test(manualPassword)
+                  const score = (len >= 8 ? 1 : 0) + (hasUpper ? 1 : 0) + (hasNum ? 1 : 0) + (hasSym ? 1 : 0)
+                  const labels = ['Weak', 'Fair', 'Good', 'Strong']
+                  const colors = ['bg-red-400', 'bg-amber-400', 'bg-blue-400', 'bg-emerald-500']
+                  return (
+                    <div className="mt-2">
+                      <div className="flex gap-1">
+                        {[1,2,3,4].map(i => (
+                          <div key={i} className={`h-1 flex-1 rounded-full transition-all ${i <= score ? colors[score-1] : 'bg-gray-200'}`} />
+                        ))}
+                      </div>
+                      <p className={`text-[10px] font-semibold mt-1 ${['text-red-500','text-amber-500','text-blue-500','text-emerald-600'][score-1] || 'text-gray-400'}`}>
+                        {score > 0 ? labels[score-1] : ''}
+                      </p>
+                    </div>
+                  )
+                })()}
               </div>
               <div className="flex gap-3 pt-1">
                 <button onClick={() => { setPasswordModal(null); setManualPassword(''); setShowManualPass(false) }}
-                  className="flex-1 px-4 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50 transition">
+                  className="flex-1 px-4 py-2.5 rounded-xl border border-gray-200 text-sm font-semibold text-gray-700 hover:bg-gray-50 transition">
                   Cancel
                 </button>
                 <button onClick={handleSetPassword} disabled={savingPassword || !manualPassword.trim()}
-                  className="flex-1 px-4 py-2 rounded-lg bg-[#262367] text-white text-sm font-semibold hover:bg-[#35318c] transition disabled:opacity-50">
-                  {savingPassword ? 'Saving…' : 'Save Password'}
+                  className="flex-1 px-4 py-2.5 rounded-xl bg-[#262367] text-white text-sm font-bold hover:bg-[#35318c] transition disabled:opacity-40 flex items-center justify-center gap-1.5">
+                  {savingPassword ? <><div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" /> Saving…</> : <><Key size={13} /> Save Password</>}
                 </button>
               </div>
             </div>
@@ -2354,7 +3373,12 @@ function CheckInDesk({ bookings, updateStatus, markNoShow }) {
 
 function Analytics({ bookings }) {
   const [users, setUsers] = useState([])
-  const [period, setPeriod] = useState('30d')
+  const [period, setPeriod] = useState('monthly') // '7d' | '30d' | 'monthly' | 'annual' | 'all'
+  const [selectedMonth, setSelectedMonth] = useState(() => {
+    const n = new Date()
+    return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`
+  })
+  const [selectedYear, setSelectedYear] = useState(() => String(new Date().getFullYear()))
   const [tab, setTab] = useState('overview')
 
   useEffect(() => {
@@ -2365,33 +3389,54 @@ function Analytics({ bookings }) {
   }, [])
 
   const cutoff = useMemo(() => {
-    if (period === 'all') return null
+    if (period === 'all' || period === 'monthly' || period === 'annual') return null
     const d = new Date()
     d.setDate(d.getDate() - (period === '7d' ? 7 : 30))
     d.setHours(0, 0, 0, 0)
     return d
   }, [period])
 
-  const filtered = useMemo(() => bookings.filter(b => {
-    if (!cutoff) return true
+  const filtered = useMemo(() => (bookings || []).filter(b => {
     const raw = b.booking_date || b.date || ''
+    if (period === 'monthly') {
+      if (/^\d{4}-\d{2}/.test(raw)) return raw.startsWith(selectedMonth)
+      const d = raw ? new Date(raw) : null
+      if (!d || Number.isNaN(d.getTime())) return false
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` === selectedMonth
+    }
+    if (period === 'annual') {
+      if (/^\d{4}/.test(raw)) return raw.startsWith(selectedYear)
+      const d = raw ? new Date(raw) : null
+      if (!d || Number.isNaN(d.getTime())) return false
+      return String(d.getFullYear()) === selectedYear
+    }
+    if (!cutoff) return true
     const d = raw ? new Date(raw) : null
     return d && d >= cutoff
-  }), [bookings, cutoff])
+  }), [bookings, cutoff, period, selectedMonth, selectedYear])
 
-  const total = filtered.length // gross records in period (used for rates + status distribution)
+  const total = filtered.length
+  const done      = filtered.filter(b => b.status === 'Done').length
   const confirmed = filtered.filter(b => b.status === 'Confirmed').length
   const checkedIn = filtered.filter(b => b.status === 'Checked-In' || b.status === 'Active').length
-  const noShows = filtered.filter(b => b.status === 'No-Show').length
+  const noShows   = filtered.filter(b => b.status === 'No-Show').length
   const cancelled = filtered.filter(b => b.status === 'Cancelled').length
-  const pending = filtered.filter(b => b.status === 'Pending').length
-  // Realistic "Total Bookings" = bookings that were actually made and not withdrawn.
-  const realBookings = total - cancelled
+  const pending   = filtered.filter(b => b.status === 'Pending').length
 
-  const noShowRate = total > 0 ? Math.round((noShows / total) * 100) : 0
+  // Realistic "Total Bookings" = bookings that were actually made and not withdrawn
+  const realBookings = Math.max(0, total - cancelled)
+
+  // "Real bookings" = bookings that progressed beyond Pending (excluded never-actioned cancels)
+  const resolved = done + checkedIn + noShows + cancelled
+  const everConfirmed = done + checkedIn + noShows + confirmed // bookings admin confirmed at some point
+
+  // Completion rate = bookings that were physically completed (Done + Checked-In) / all resolved
+  const completionRate = resolved > 0 ? Math.round(((done + checkedIn) / resolved) * 100) : 0
+  // Check-in rate = how many confirmed bookings resulted in a check-in or completion
+  const checkinRate = everConfirmed > 0 ? Math.round(((done + checkedIn) / everConfirmed) * 100) : 0
+  // No-show rate = no-shows / bookings that had a definitive outcome
+  const noShowRate = (done + checkedIn + noShows) > 0 ? Math.round((noShows / (done + checkedIn + noShows)) * 100) : 0
   const cancelRate = total > 0 ? Math.round((cancelled / total) * 100) : 0
-  const checkinRate = (confirmed + checkedIn) > 0 ? Math.round((checkedIn / (confirmed + checkedIn)) * 100) : 0
-  const completionRate = total > 0 ? Math.round((checkedIn / total) * 100) : 0
 
   // Registered students = real accounts only. Rejected/declined applications are
   // NOT counted (they can't log in and are hidden from the registry).
@@ -2418,14 +3463,21 @@ function Analytics({ bookings }) {
   const last14 = Array.from({ length: 14 }, (_, i) => {
     const d = new Date()
     d.setDate(d.getDate() - (13 - i))
-    return d.toISOString().split('T')[0]
+    d.setHours(0, 0, 0, 0)
+    return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
   })
   const dailyMap = {}
-  bookings.forEach(b => { const k = b.booking_date || ''; if (k) dailyMap[k] = (dailyMap[k] || 0) + 1 })
+  ;(bookings || []).forEach(b => {
+    // Normalize both possible date fields
+    const raw = b.booking_date || b.date || ''
+    const isoKey = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : null
+    if (isoKey) dailyMap[isoKey] = (dailyMap[isoKey] || 0) + 1
+  })
   const trendData = last14.map(date => ({ date, count: dailyMap[date] || 0 }))
   const maxTrend = Math.max(...trendData.map(d => d.count), 1)
 
   const statusData = [
+    { label: 'Done / Completed', value: done, hex: '#10b981' },
     { label: 'Checked-In / Active', value: checkedIn, hex: '#262367' },
     { label: 'Confirmed', value: confirmed, hex: '#3b82f6' },
     { label: 'Pending', value: pending, hex: '#f59e0b' },
@@ -2433,6 +3485,7 @@ function Analytics({ bookings }) {
     { label: 'No-Show', value: noShows, hex: '#ef4444' },
   ]
   const maxStatus = Math.max(...statusData.map(s => s.value), 1)
+  const totalForPct = statusData.reduce((s, d) => s + d.value, 0) || 1
 
   // ── Sub-components ────────────────────────────────────────────
 
@@ -2521,6 +3574,70 @@ function Analytics({ bookings }) {
     { key: 'cyberspace',  icon: Monitor,       label: 'Cyberspace' },
   ]
 
+  const analyticsPeriodLabel = period === 'monthly'
+    ? `Monthly (${selectedMonth})`
+    : period === 'annual'
+      ? `Annual (${selectedYear})`
+      : period === '7d' ? 'Last 7 Days' : period === '30d' ? 'Last 30 Days' : 'All Time'
+
+  const analyticsYears = Array.from(new Set([
+    String(new Date().getFullYear()),
+    ...(bookings || []).map(b => (b.booking_date || '').slice(0, 4)).filter(y => /^\d{4}$/.test(y)),
+  ])).sort((a, b) => b.localeCompare(a))
+
+  function handleExportAnalyticsCSV() {
+    const scopeTag = period === 'monthly' ? selectedMonth : period === 'annual' ? selectedYear : period
+    const rows = [
+      ['Report Period', analyticsPeriodLabel],
+      ['Total Bookings (excl. Cancelled)', realBookings],
+      ['Total Raw Bookings', total],
+      ['Completed (Done)', done],
+      ['Checked-In / Active', checkedIn],
+      ['Confirmed', confirmed],
+      ['Pending', pending],
+      ['Cancelled', cancelled],
+      ['No-Show', noShows],
+      ['Walk-In Bookings', filtered.filter(b => b.source === 'walk-in').length],
+      ['Renewed Bookings', filtered.filter(b => b.renewed).length],
+      ['Completion Rate (%)', `${completionRate}%`],
+      ['Check-In Rate (%)', `${checkinRate}%`],
+      ['No-Show Rate (%)', `${noShowRate}%`],
+      ['Active Students', activeStudents],
+      ['', ''],
+      ['--- Room Utilization ---', 'Bookings'],
+      ...roomData.map(([r, c]) => [r, c]),
+      ['', ''],
+      ['--- Time Usage ---', 'Bookings'],
+      ...slotData.map(([s, c]) => [s, c]),
+    ]
+    downloadCSVFile(`LCspace_Analytics_${scopeTag}.csv`, ['Metric / Category', 'Value'], rows)
+  }
+
+  function handlePrintAnalyticsReport() {
+    const roomRows = roomData.map(([r, c]) => `<tr><td>${r}</td><td>${c}</td></tr>`).join('')
+    const statusRows = statusData.map(s => `<tr><td>${s.label}</td><td>${s.value}</td><td>${Math.round((s.value / totalForPct) * 100)}%</td></tr>`).join('')
+    openPrintableReport(
+      'LCspace Analytics Report',
+      `Period: ${analyticsPeriodLabel}`,
+      `<div class="grid">
+        <div class="card"><div class="lbl">Total Bookings</div><div class="val">${realBookings}</div></div>
+        <div class="card"><div class="lbl">Completed</div><div class="val">${done}</div></div>
+        <div class="card"><div class="lbl">Completion Rate</div><div class="val">${completionRate}%</div></div>
+        <div class="card"><div class="lbl">Active Students</div><div class="val">${activeStudents}</div></div>
+      </div>
+      <h2>Status Breakdown</h2>
+      <table>
+        <thead><tr><th>Status</th><th>Count</th><th>Share</th></tr></thead>
+        <tbody>${statusRows}</tbody>
+      </table>
+      <h2>Facility Utilization</h2>
+      <table>
+        <thead><tr><th>Facility</th><th>Total Reservations</th></tr></thead>
+        <tbody>${roomRows || '<tr><td colspan="2" style="color:#9ca3af;">No data for this period.</td></tr>'}</tbody>
+      </table>`
+    )
+  }
+
   return (
     <div className="space-y-5">
 
@@ -2528,17 +3645,52 @@ function Analytics({ bookings }) {
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-gray-900">Analytics</h2>
-          <p className="text-sm text-gray-500 mt-0.5">Facility usage, booking trends, and student activity</p>
+          <p className="text-sm text-gray-500 mt-0.5">Facility usage, booking trends, and monthly/annual reports</p>
         </div>
-        {/* Period filter */}
-        <div className="flex gap-1 bg-gray-100 rounded-lg p-1 self-start">
-          {[['7d','7 Days'],['30d','30 Days'],['all','All Time']].map(([key,lbl]) => (
-            <button key={key} onClick={() => setPeriod(key)}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all
-                ${period === key ? 'bg-white text-[#262367] shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>
-              {lbl}
-            </button>
-          ))}
+        {/* Period filter + Export actions */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex gap-1 bg-gray-100 rounded-lg p-1 self-start flex-wrap">
+            {[['7d','7 Days'],['30d','30 Days'],['monthly','Monthly'],['annual','Annual'],['all','All Time']].map(([key,lbl]) => (
+              <button key={key} onClick={() => setPeriod(key)}
+                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all
+                  ${period === key ? 'bg-white text-[#262367] shadow-sm font-bold' : 'text-gray-500 hover:text-gray-700'}`}>
+                {lbl}
+              </button>
+            ))}
+          </div>
+          {period === 'monthly' && (
+            <input
+              type="month"
+              value={selectedMonth}
+              onChange={e => setSelectedMonth(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white text-xs font-semibold text-[#262367] focus:outline-none focus:border-[#262367]"
+            />
+          )}
+          {period === 'annual' && (
+            <select
+              value={selectedYear}
+              onChange={e => setSelectedYear(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white text-xs font-semibold text-[#262367] focus:outline-none focus:border-[#262367]"
+            >
+              {analyticsYears.map(y => <option key={y} value={y}>{y}</option>)}
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={handleExportAnalyticsCSV}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#262367] hover:bg-[#35318c] text-white text-xs font-bold transition shadow-sm"
+            title="Export Analytics CSV"
+          >
+            <Download size={13} /> Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={handlePrintAnalyticsReport}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 text-xs font-bold transition"
+            title="Print or Save as PDF"
+          >
+            <Printer size={13} /> Print / PDF
+          </button>
         </div>
       </div>
 
@@ -2617,15 +3769,33 @@ function Analytics({ bookings }) {
                 ? <p className="text-sm text-gray-400 text-center py-8">No bookings in this period</p>
                 : <>
                     <div className="space-y-4">
-                      {statusData.map(({ label, value }) => (
-                        <BarRow key={label} label={label} value={value} max={maxStatus} />
+                      {statusData.map(({ label, value, hex }) => (
+                        <div key={label}>
+                          <div className="flex items-center justify-between mb-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: hex }} />
+                              <span className="text-xs text-gray-600 truncate">{label}</span>
+                            </div>
+                            <span className="text-xs font-semibold text-gray-700 tabular-nums ml-2">{value} <span className="font-normal text-gray-400">({totalForPct > 0 ? Math.round((value/totalForPct)*100) : 0}%)</span></span>
+                          </div>
+                          <div className="w-full bg-gray-100 rounded-full h-1.5 overflow-hidden">
+                            <div className="h-full rounded-full transition-all duration-500" style={{ width: `${totalForPct > 0 ? (value/totalForPct)*100 : 0}%`, backgroundColor: hex }} />
+                          </div>
+                        </div>
                       ))}
                     </div>
-                    <div className="mt-4 flex h-1.5 rounded-full overflow-hidden gap-px">
+                    <div className="mt-4 flex h-2 rounded-full overflow-hidden gap-px">
                       {statusData.filter(s => s.value > 0).map(({ label, value, hex }) => (
-                        <div key={label} className="transition-all rounded-full"
-                          style={{ width: `${(value / total) * 100}%`, backgroundColor: hex }}
+                        <div key={label} className="transition-all"
+                          style={{ width: `${(value / totalForPct) * 100}%`, backgroundColor: hex }}
                           title={`${label}: ${value}`} />
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap gap-3 mt-3">
+                      {statusData.filter(s => s.value > 0).map(({ label, hex }) => (
+                        <div key={label} className="flex items-center gap-1.5 text-[10px] text-gray-500">
+                          <span className="w-2 h-2 rounded-full" style={{ backgroundColor: hex }} />{label}
+                        </div>
                       ))}
                     </div>
                   </>
@@ -2657,10 +3827,10 @@ function Analytics({ bookings }) {
             </div>
             <div className="bg-white border border-gray-200 rounded-xl p-5">
               <SectionHeader title="Engagement Rates" subtitle="Key performance indicators" />
-              <RateRow label="Completion Rate"   value={completionRate} note="Bookings that reached Checked-In" accent="text-[#262367]" />
-              <RateRow label="Check-In Rate"     value={checkinRate}    note="Confirmed → Checked-In"          accent="text-emerald-600" />
-              <RateRow label="Cancellation Rate" value={cancelRate}     note="Bookings cancelled before use"   accent="text-amber-600" />
-              <RateRow label="No-Show Rate"      value={noShowRate}     note="Confirmed but not attended"      accent="text-red-500" />
+              <RateRow label="Completion Rate"   value={completionRate} note={`(Done + Checked-In) / ${resolved} resolved bookings`} accent="text-[#262367]" />
+              <RateRow label="Check-In Rate"     value={checkinRate}    note={`${done+checkedIn} of ${everConfirmed} confirmed bookings checked in`} accent="text-emerald-600" />
+              <RateRow label="Cancellation Rate" value={cancelRate}     note={`${cancelled} of ${total} total bookings cancelled`} accent="text-amber-600" />
+              <RateRow label="No-Show Rate"      value={noShowRate}     note={`${noShows} of ${done+checkedIn+noShows} outcome bookings were no-shows`} accent="text-red-500" />
             </div>
           </div>
         </div>
@@ -2843,88 +4013,290 @@ function Analytics({ bookings }) {
 // ─────────────────────────────────────────────────────────────
 
 function AccountSettings({ profile, setProfile }) {
-  const [name, setName] = useState(profile?.name || 'Administrator')
+  const [name, setName]   = useState(profile?.name  || 'Administrator')
   const [email, setEmail] = useState(profile?.email || 'admin@lcspace.edu.ph')
-  const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
+  const [saving, setSaving]   = useState(false)
+  const [saved, setSaved]     = useState(false)
+  const [saveError, setSaveError] = useState('')
+
+  // Change password states
+  const [curPw,  setCurPw]  = useState('')
+  const [newPw,  setNewPw]  = useState('')
+  const [confPw, setConfPw] = useState('')
+  const [showCurPw, setShowCurPw]  = useState(false)
+  const [showNewPw, setShowNewPw]  = useState(false)
+  const [pwSaving,  setPwSaving]   = useState(false)
+  const [pwMsg,     setPwMsg]      = useState(null) // { type: 'ok'|'err', text }
+
+  // System info
+  const sysInfo = useMemo(() => ({
+    projectId:  'lcspace-app (Firebase)',
+    browser:    navigator.userAgent.split(' ').slice(-2).join(' '),
+    platform:   navigator.platform || 'Web',
+    lastLogin:  profile?.last_login
+      ? new Date(profile.last_login).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+      : (new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })),
+    uid:        profile?.uid || '—',
+  }), [profile])
 
   async function handleSave(e) {
     e.preventDefault()
     setSaving(true)
+    setSaveError('')
     try {
       const updated = { ...profile, name, email }
       sessionStorage.setItem('admin_user', JSON.stringify(updated))
       if (setProfile) setProfile(updated)
+      // Persist to Firestore if UID is available
+      if (profile?.uid) {
+        try {
+          await setDoc(doc(db, 'admin_users', profile.uid), { name, email, updated_at: serverTimestamp() }, { merge: true })
+        } catch (fsErr) { console.warn('Firestore profile save skipped:', fsErr.message) }
+      }
       setSaved(true)
       setTimeout(() => setSaved(false), 3000)
+    } catch (err) {
+      setSaveError(err.message || 'Failed to save changes.')
     } finally {
       setSaving(false)
     }
   }
 
+  async function handleChangePassword(e) {
+    e.preventDefault()
+    setPwMsg(null)
+    if (newPw !== confPw)    { setPwMsg({ type: 'err', text: 'New passwords do not match.' }); return }
+    if (newPw.length < 6)    { setPwMsg({ type: 'err', text: 'Password must be at least 6 characters.' }); return }
+    if (!curPw.trim())       { setPwMsg({ type: 'err', text: 'Current password is required to confirm your identity.' }); return }
+    setPwSaving(true)
+    try {
+      const { getAuth, reauthenticateWithCredential, EmailAuthProvider, updatePassword } = await import('firebase/auth')
+      const authInst = getAuth()
+      const user = authInst.currentUser
+      if (!user) throw new Error('Not authenticated. Please sign out and sign in again.')
+      const credential = EmailAuthProvider.credential(user.email, curPw)
+      await reauthenticateWithCredential(user, credential)
+      await updatePassword(user, newPw)
+      setPwMsg({ type: 'ok', text: 'Password updated successfully.' })
+      setCurPw(''); setNewPw(''); setConfPw('')
+    } catch (err) {
+      const msg = err.code === 'auth/wrong-password' ? 'Incorrect current password.'
+        : err.code === 'auth/too-many-requests' ? 'Too many attempts. Try again later.'
+        : err.message || 'Password change failed.'
+      setPwMsg({ type: 'err', text: msg })
+    } finally {
+      setPwSaving(false)
+    }
+  }
+
+  async function handleSignOutAll() {
+    try {
+      const { getAuth } = await import('firebase/auth')
+      await getAuth().signOut()
+      sessionStorage.removeItem('admin_user')
+      window.location.reload()
+    } catch (err) {
+      alert('Sign out failed: ' + err.message)
+    }
+  }
+
+  const pwScore = (() => {
+    if (!newPw) return 0
+    return (newPw.length >= 8 ? 1 : 0) + (/[A-Z]/.test(newPw) ? 1 : 0) + (/[0-9]/.test(newPw) ? 1 : 0) + (/[^A-Za-z0-9]/.test(newPw) ? 1 : 0)
+  })()
+  const pwStrength = ['', 'Weak', 'Fair', 'Good', 'Strong'][pwScore]
+  const pwStrengthColor = ['', 'text-red-500', 'text-amber-500', 'text-blue-500', 'text-emerald-600'][pwScore]
+  const pwBarColors = ['', 'bg-red-400', 'bg-amber-400', 'bg-blue-400', 'bg-emerald-500']
+
   return (
-    <div className="max-w-4xl mx-auto py-10 px-4 sm:px-6 lg:px-8 animate-in fade-in duration-300">
+    <div className="max-w-4xl mx-auto py-10 px-4 sm:px-6 lg:px-8">
       <div className="mb-8">
         <h2 className="text-2xl font-bold text-gray-900 tracking-tight">Account Settings</h2>
-        <p className="text-sm text-gray-500 mt-1">Manage your administrative profile and preferences.</p>
+        <p className="text-sm text-gray-500 mt-1">Manage your administrative profile, security, and system preferences.</p>
       </div>
 
       <div className="space-y-6">
-        {/* Profile Card */}
+        {/* ── Profile Card ── */}
         <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm flex flex-col sm:flex-row items-center sm:items-start gap-6">
-          <img
-            src={`https://ui-avatars.com/api/?name=${encodeURIComponent(profile?.name || 'Admin')}&background=F5C900&color=262367&size=80&rounded=true`}
-            className="w-20 h-20 rounded-full border border-gray-200 object-cover bg-gray-50" alt="Profile"
-          />
-          <div className="flex-1 text-center sm:text-left">
-            <h3 className="text-xl font-bold text-gray-900">{profile?.name || 'Administrator'}</h3>
-            <p className="text-sm text-gray-500 font-medium">{profile?.email || 'admin@lcspace.edu.ph'}</p>
+          <div className="relative">
+            <img
+              src={`https://ui-avatars.com/api/?name=${encodeURIComponent(name || 'Admin')}&background=262367&color=F5C900&size=80&rounded=true`}
+              className="w-20 h-20 rounded-full border-2 border-[#262367]/20 object-cover" alt="Profile"
+            />
+            <span className="absolute bottom-0 right-0 w-5 h-5 bg-emerald-400 rounded-full border-2 border-white" title="Online" />
           </div>
-          <div className="mt-2 sm:mt-0">
-            <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-[#262367]/10 text-[#262367]">
-              System Administrator
-            </span>
+          <div className="flex-1 text-center sm:text-left">
+            <h3 className="text-xl font-bold text-gray-900">{name}</h3>
+            <p className="text-sm text-gray-500 font-medium">{email}</p>
+            <div className="flex items-center gap-2 mt-2 justify-center sm:justify-start flex-wrap">
+              <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-[#262367]/10 text-[#262367]">
+                <Shield className="w-3 h-3 mr-1" /> System Administrator
+              </span>
+              <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full mr-1.5 animate-pulse" /> Active Session
+              </span>
+            </div>
           </div>
         </div>
 
-        {/* Editable Form */}
+        {/* ── Institutional Details ── */}
         <div className="bg-white rounded-2xl border border-gray-200 shadow-sm">
-          <div className="p-6 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="p-6 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h3 className="text-lg font-bold text-gray-900 tracking-tight">Institutional Details</h3>
-              <p className="text-sm text-gray-500 mt-1">Update your administrative contact details.</p>
+              <h3 className="text-base font-bold text-gray-900">Institutional Details</h3>
+              <p className="text-xs text-gray-500 mt-0.5">Changes are saved to your profile and persisted across sessions.</p>
             </div>
             {saved && (
-              <div className="flex items-center gap-1.5 text-xs font-bold text-green-600 bg-green-50 px-3 py-1.5 rounded-md">
-                <Check size={14} /> Changes Saved
+              <div className="flex items-center gap-1.5 text-xs font-bold text-green-600 bg-green-50 px-3 py-1.5 rounded-lg border border-green-200">
+                <Check size={13} /> Changes Saved
               </div>
             )}
           </div>
           <form onSubmit={handleSave} className="p-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-2xl mb-8">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-6">
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-1.5">Full Name</label>
+                <label className="block text-xs font-semibold text-gray-700 mb-1.5">Full Name</label>
                 <input type="text" value={name} onChange={e => setName(e.target.value)} required
-                  className="w-full px-4 py-2.5 rounded-lg border border-gray-200 bg-white focus:border-[#262367] focus:ring-1 focus:ring-[#262367] outline-none transition text-sm font-medium" />
+                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 bg-white focus:border-[#262367] focus:ring-1 focus:ring-[#262367] outline-none transition text-sm font-medium" />
               </div>
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-1.5">Email Address</label>
+                <label className="block text-xs font-semibold text-gray-700 mb-1.5">Email Address</label>
                 <input type="email" value={email} onChange={e => setEmail(e.target.value)} required
-                  className="w-full px-4 py-2.5 rounded-lg border border-gray-200 bg-white focus:border-[#262367] focus:ring-1 focus:ring-[#262367] outline-none transition text-sm font-medium" />
+                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 bg-white focus:border-[#262367] focus:ring-1 focus:ring-[#262367] outline-none transition text-sm font-medium" />
               </div>
             </div>
-
+            {saveError && <p className="text-xs text-red-500 mb-4">{saveError}</p>}
             <div className="flex justify-end pt-4 border-t border-gray-100">
-              <button type="submit" disabled={saving} className="bg-[#262367] text-white px-6 py-2.5 rounded-xl font-bold text-sm hover:bg-[#35318c] transition shadow-sm disabled:opacity-50 flex items-center gap-2">
-                {saving ? 'Saving...' : 'Save Changes'}
+              <button type="submit" disabled={saving}
+                className="bg-[#262367] text-white px-6 py-2.5 rounded-xl font-bold text-sm hover:bg-[#35318c] transition shadow-sm disabled:opacity-50 flex items-center gap-2">
+                {saving ? <><div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" /> Saving…</> : 'Save Changes'}
               </button>
             </div>
           </form>
+        </div>
+
+        {/* ── Change Password ── */}
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm">
+          <div className="p-6 border-b border-gray-100">
+            <h3 className="text-base font-bold text-gray-900">Change Admin Password</h3>
+            <p className="text-xs text-gray-500 mt-0.5">Requires your current password to confirm your identity before updating.</p>
+          </div>
+          <form onSubmit={handleChangePassword} className="p-6 space-y-4">
+            {pwMsg && (
+              <div className={`flex items-center gap-2 px-4 py-3 rounded-xl text-xs font-semibold ${pwMsg.type === 'ok' ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-red-50 text-red-600 border border-red-200'}`}>
+                {pwMsg.type === 'ok' ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
+                {pwMsg.text}
+              </div>
+            )}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {/* Current password */}
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1.5">Current Password</label>
+                <div className="relative">
+                  <input type={showCurPw ? 'text' : 'password'} value={curPw} onChange={e => setCurPw(e.target.value)} required
+                    placeholder="Current password" autoComplete="current-password"
+                    className="w-full pr-9 px-3 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#262367] focus:ring-1 focus:ring-[#262367] transition" />
+                  <button type="button" onClick={() => setShowCurPw(v => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">{showCurPw ? <EyeOff size={14} /> : <Eye size={14} />}</button>
+                </div>
+              </div>
+              {/* New password */}
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1.5">New Password</label>
+                <div className="relative">
+                  <input type={showNewPw ? 'text' : 'password'} value={newPw} onChange={e => setNewPw(e.target.value)} required
+                    placeholder="At least 6 characters" autoComplete="new-password"
+                    className="w-full pr-9 px-3 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#262367] focus:ring-1 focus:ring-[#262367] transition" />
+                  <button type="button" onClick={() => setShowNewPw(v => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">{showNewPw ? <EyeOff size={14} /> : <Eye size={14} />}</button>
+                </div>
+                {newPw && (
+                  <div className="mt-1.5">
+                    <div className="flex gap-1">{[1,2,3,4].map(i => <div key={i} className={`h-1 flex-1 rounded-full ${i <= pwScore ? pwBarColors[pwScore] : 'bg-gray-200'}`} />)}</div>
+                    <p className={`text-[10px] font-bold mt-0.5 ${pwStrengthColor}`}>{pwStrength}</p>
+                  </div>
+                )}
+              </div>
+              {/* Confirm password */}
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1.5">Confirm New Password</label>
+                <input type="password" value={confPw} onChange={e => setConfPw(e.target.value)} required
+                  placeholder="Repeat new password" autoComplete="new-password"
+                  className={`w-full px-3 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-1 transition ${confPw && confPw !== newPw ? 'border-red-300 focus:border-red-400 focus:ring-red-200' : 'border-gray-200 focus:border-[#262367] focus:ring-[#262367]'}`} />
+                {confPw && confPw !== newPw && <p className="text-[10px] text-red-500 mt-1 font-semibold">Passwords don't match</p>}
+              </div>
+            </div>
+            <div className="flex justify-end pt-2">
+              <button type="submit" disabled={pwSaving || !curPw || !newPw || !confPw}
+                className="flex items-center gap-2 bg-[#262367] text-white px-5 py-2.5 rounded-xl font-bold text-sm hover:bg-[#35318c] transition disabled:opacity-40">
+                {pwSaving ? <><div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" /> Updating…</> : <><Lock size={13} /> Update Password</>}
+              </button>
+            </div>
+          </form>
+        </div>
+
+        {/* ── System Information ── */}
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm">
+          <div className="p-6 border-b border-gray-100">
+            <h3 className="text-base font-bold text-gray-900">System Information</h3>
+            <p className="text-xs text-gray-500 mt-0.5">Read-only details about your admin session and environment.</p>
+          </div>
+          <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {[
+              { label: 'Firebase Project', value: sysInfo.projectId, Icon: Database },
+              { label: 'Admin UID', value: sysInfo.uid, Icon: User, mono: true },
+              { label: 'Last Login', value: sysInfo.lastLogin, Icon: Clock },
+              { label: 'Browser', value: sysInfo.browser, Icon: Monitor },
+              { label: 'Platform', value: sysInfo.platform, Icon: Settings2 },
+              { label: 'App Version', value: 'LCspace Admin v2.0', Icon: Info },
+            ].map(({ label, value, Icon, mono }) => (
+              <div key={label} className="flex items-start gap-3 p-3 rounded-xl bg-gray-50 border border-gray-100">
+                <div className="w-8 h-8 rounded-lg bg-white border border-gray-200 flex items-center justify-center flex-shrink-0">
+                  <Icon className="w-4 h-4 text-[#262367]" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">{label}</p>
+                  <p className={`text-sm font-medium text-gray-800 mt-0.5 break-all ${mono ? 'font-mono text-xs' : ''}`}>{value}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* ── Danger Zone ── */}
+        <div className="bg-white rounded-2xl border border-red-200 shadow-sm">
+          <div className="p-6 border-b border-red-100">
+            <h3 className="text-base font-bold text-red-700 flex items-center gap-2"><AlertCircle className="w-4 h-4" /> Danger Zone</h3>
+            <p className="text-xs text-red-500 mt-0.5">These actions are irreversible or will immediately end your session.</p>
+          </div>
+          <div className="p-6 space-y-3">
+            <div className="flex items-center justify-between gap-4 p-4 rounded-xl border border-red-100 bg-red-50/40">
+              <div>
+                <p className="text-sm font-bold text-gray-800">Sign Out This Device</p>
+                <p className="text-xs text-gray-500 mt-0.5">Ends your current admin session. You'll need to sign in again.</p>
+              </div>
+              <button onClick={handleSignOutAll}
+                className="flex-shrink-0 flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-red-500 hover:bg-red-600 text-white text-xs font-bold transition">
+                <LogOut size={13} /> Sign Out
+              </button>
+            </div>
+            <div className="flex items-center justify-between gap-4 p-4 rounded-xl border border-gray-200 bg-gray-50/40 opacity-60">
+              <div>
+                <p className="text-sm font-bold text-gray-800">Deactivate Admin Account</p>
+                <p className="text-xs text-gray-500 mt-0.5">Locks this admin account. Contact your system developer to restore.</p>
+              </div>
+              <button disabled
+                className="flex-shrink-0 flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-gray-200 text-gray-500 text-xs font-bold cursor-not-allowed">
+                <Lock size={13} /> Deactivate
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
   )
 }
+
 
 // ─────────────────────────────────────────────────────────────
 // MAIL SYSTEM
