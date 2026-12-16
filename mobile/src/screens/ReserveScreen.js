@@ -1,11 +1,11 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { View, Text, ScrollView, StyleSheet, TouchableOpacity, TextInput, Alert, ActivityIndicator, StatusBar, Modal } from 'react-native'
-import { collection, addDoc, getDocs, query, where, serverTimestamp, onSnapshot } from 'firebase/firestore'
+import { collection, doc, setDoc, getDocs, query, where, serverTimestamp, onSnapshot } from 'firebase/firestore'
 import { auth, db } from '../lib/firebase'
 import { COLORS, FONTS } from '../lib/theme'
 import { useTheme } from '../lib/ThemeContext'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { Calendar, Users, Clock, ChevronRight, Check, Download, House, ChevronLeft } from 'lucide-react-native'
+import { Calendar, Users, Clock, ChevronRight, Check, Download, House, ChevronLeft, AlertCircle, CheckCircle2 } from 'lucide-react-native'
 import { useNavigation } from '@react-navigation/native'
 import Svg, { Rect, Line, Circle, Defs, RadialGradient, Stop } from 'react-native-svg'
 
@@ -61,12 +61,79 @@ const ROOMS = [
   },
 ]
 
-const TIME_SLOTS = [
-  '8:00 AM – 10:00 AM',
-  '10:00 AM – 12:00 PM',
-  '12:00 PM – 2:00 PM',
-  '2:00 PM – 4:00 PM',
-]
+const OPERATING_START_MIN = 8 * 60   // 8:00 AM
+const OPERATING_END_MIN   = 16 * 60  // 4:00 PM
+const MAX_BOOKING_MINS    = 120      // 2 hours max
+
+const START_TIME_OPTIONS = Array.from({ length: 16 }, (_, i) => OPERATING_START_MIN + i * 30) // 8:00 AM .. 3:30 PM
+const DURATION_OPTIONS = [30, 60, 90, 120]
+const PURPOSES = ['Thesis / Research', 'Group Study', 'Coding / Project', 'Seminar / Meeting', 'Individual Study', 'Other']
+
+function fmtMin12(mins) {
+  const h24 = Math.floor(mins / 60)
+  const mm = mins % 60
+  const period = h24 >= 12 ? 'PM' : 'AM'
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12
+  return `${h12}:${String(mm).padStart(2, '0')} ${period}`
+}
+
+function formatDurationLabel(mins) {
+  if (mins < 60) return `${mins} mins`
+  const h = mins / 60
+  return h === 1 ? '1 hr' : `${h} hrs`
+}
+
+function parseSingleTimeMin(str) {
+  const s = String(str || '').trim()
+  const m12 = s.match(/^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)$/i)
+  if (m12) {
+    let h = parseInt(m12[1], 10)
+    const mm = m12[2] ? parseInt(m12[2], 10) : 0
+    if (h < 1 || h > 12 || mm < 0 || mm > 59) return null
+    const period = m12[3].toUpperCase()
+    if (period === 'PM' && h !== 12) h += 12
+    if (period === 'AM' && h === 12) h = 0
+    return h * 60 + mm
+  }
+  const m24 = s.match(/^(\d{1,2}):(\d{2})$/)
+  if (m24) {
+    const h = parseInt(m24[1], 10)
+    const mm = parseInt(m24[2], 10)
+    if (h < 0 || h > 23 || mm < 0 || mm > 59) return null
+    return h * 60 + mm
+  }
+  return null
+}
+
+function parseTimeRangeToMinutes(timeStr) {
+  if (!timeStr) return null
+  const parts = String(timeStr).replace(/\u2013|\u2014|\u2012/g, '-').split('-').map(s => s.trim())
+  if (parts.length < 2) return null
+  const startMin = parseSingleTimeMin(parts[0])
+  const endMin = parseSingleTimeMin(parts[1])
+  if (startMin === null || endMin === null || endMin <= startMin) return null
+  return { startMin, endMin }
+}
+
+function rangesOverlap(aStart, aEnd, bStart, bEnd) {
+  return aStart < bEnd && bStart < aEnd
+}
+
+function getRoomFreeIntervals(dayBookings = []) {
+  const booked = dayBookings
+    .map(b => parseTimeRangeToMinutes(b.time))
+    .filter(Boolean)
+    .sort((a, b) => a.startMin - b.startMin)
+
+  const free = []
+  let cursor = OPERATING_START_MIN
+  for (const b of booked) {
+    if (b.startMin > cursor) free.push({ startMin: cursor, endMin: b.startMin })
+    if (b.endMin > cursor) cursor = b.endMin
+  }
+  if (cursor < OPERATING_END_MIN) free.push({ startMin: cursor, endMin: OPERATING_END_MIN })
+  return free
+}
 
 const STEPS = ['Room', 'Date', 'Time', 'Details', 'Confirm']
 
@@ -77,7 +144,10 @@ export default function ReserveScreen({ profile, route }) {
   const [step, setStep] = useState(0)
   const [room, setRoom] = useState(null)
   const [date, setDate] = useState('')
-  const [time, setTime] = useState(null)
+  const [startText, setStartText] = useState('8:00 AM')
+  const [endText, setEndText] = useState('10:00 AM')
+  const startMin = useMemo(() => parseSingleTimeMin(startText), [startText])
+  const endMin = useMemo(() => parseSingleTimeMin(endText), [endText])
   const [purpose, setPurpose] = useState('')
   const [groupSize, setGroupSize] = useState('1')
   const [submitting, setSubmitting] = useState(false)
@@ -85,29 +155,49 @@ export default function ReserveScreen({ profile, route }) {
   const [bookingId, setBookingId] = useState('')
   const [downloading, setDownloading] = useState(false)
   const [previewVisible, setPreviewVisible] = useState(false)
-  const [takenSlots, setTakenSlots] = useState([])
+  const [roomDayBookings, setRoomDayBookings] = useState([])
   const ticketRef = useRef()
 
-  // Matches the website rule: a slot is bookable until its END time passes.
-  // Future dates → always OK; past dates → never; same-day → OK while ongoing.
-  function isSlotBookable(slotStr, dateStr) {
-    if (!slotStr || !dateStr) return true
+  function validateOpenTime(sMin, eMin, dateStr, dayBookings) {
+    if (!dateStr) return { valid: false, error: 'Select a date first.' }
     const today = localISO(new Date())
-    if (dateStr > today) return true   // future date is always OK
-    if (dateStr < today) return false  // past date never OK
-    // Same-day — bookable until the slot's END time
-    const endPart = slotStr.split('–')[1]?.trim() || slotStr.split(' - ')[1]?.trim()
-    const m = endPart?.match(/(\d+):(\d+)\s*(AM|PM)/i)
-    if (!m) return true
-    let h = parseInt(m[1], 10); const min = parseInt(m[2], 10)
-    const period = m[3].toUpperCase()
-    if (period === 'PM' && h !== 12) h += 12
-    if (period === 'AM' && h === 12) h = 0
-    const [y, mon, d] = dateStr.split('-').map(Number)
-    const slotEnd = new Date(y, mon - 1, d)
-    slotEnd.setHours(h, min, 0, 0)
-    return slotEnd.getTime() > Date.now()
+    if (dateStr < today) return { valid: false, error: 'Cannot book a past date.' }
+    if (sMin === null || eMin === null) return { valid: false, error: 'Enter valid start and end times (e.g. 9:00 AM).' }
+    if (sMin < OPERATING_START_MIN || eMin > OPERATING_END_MIN) {
+      return { valid: false, error: 'Operating hours are 8:00 AM – 4:00 PM.' }
+    }
+    if (eMin <= sMin) return { valid: false, error: 'End time must be after start time.' }
+    const durationMins = eMin - sMin
+    if (durationMins > MAX_BOOKING_MINS) {
+      return { valid: false, error: 'Maximum reservation length is 2 hours.' }
+    }
+    if (dateStr === today) {
+      const now = new Date()
+      const nowMin = now.getHours() * 60 + now.getMinutes()
+      if (eMin <= nowMin) {
+        return { valid: false, error: 'This time window has already ended. Choose a later time.' }
+      }
+    }
+    const conflict = dayBookings.find(b => {
+      const r = parseTimeRangeToMinutes(b.time)
+      return r && rangesOverlap(sMin, eMin, r.startMin, r.endMin)
+    })
+    if (conflict) {
+      return { valid: false, error: `Overlaps with an existing reservation (${conflict.time}).` }
+    }
+    return {
+      valid: true,
+      durationMins,
+      formattedTime: `${fmtMin12(sMin)} \u2013 ${fmtMin12(eMin)}`,
+    }
   }
+
+  const timeValidation = useMemo(
+    () => validateOpenTime(startMin, endMin, date, roomDayBookings),
+    [startMin, endMin, date, roomDayBookings]
+  )
+  const time = timeValidation.valid ? timeValidation.formattedTime : ''
+  const freeWindows = useMemo(() => getRoomFreeIntervals(roomDayBookings), [roomDayBookings])
 
   // Deep-link from Home's "Available Facilities" — pre-select the room and jump
   // to the date step. The `ts` param makes each tap a fresh navigation.
@@ -118,9 +208,9 @@ export default function ReserveScreen({ profile, route }) {
     if (found) { setRoom(found); setStep(1) }
   }, [route?.params?.ts])
 
-  // Live-fetch taken slots whenever we're on the time step with room+date selected
+  // Live-fetch active bookings for the chosen room & date
   useEffect(() => {
-    if (step !== 2 || !room || !date) { setTakenSlots([]); return }
+    if (!room || !date) { setRoomDayBookings([]); return }
     const q = query(
       collection(db, 'bookings'),
       where('room_id', '==', room.id),
@@ -128,15 +218,14 @@ export default function ReserveScreen({ profile, route }) {
     )
     const SLOT_TAKEN = ['Pending', 'Confirmed', 'Checked-In', 'Active']
     const unsub = onSnapshot(q, snap => {
-      setTakenSlots(
+      setRoomDayBookings(
         snap.docs
           .map(d => d.data())
           .filter(b => SLOT_TAKEN.includes(b.status))
-          .map(b => b.time)
       )
     })
     return unsub
-  }, [step, room, date])
+  }, [room, date])
 
   const dates = Array.from({ length: 14 }, (_, i) => {
     const d = new Date(); d.setDate(d.getDate() + i)
@@ -158,11 +247,8 @@ export default function ReserveScreen({ profile, route }) {
       showAlert('Missing', 'Please describe the purpose of your reservation (min 5 characters).')
       return
     }
-    if (!isSlotBookable(time, date)) {
-      showAlert(
-        'Slot Unavailable',
-        'This time slot has already ended. Please choose a later slot or a future date.'
-      )
+    if (!timeValidation.valid) {
+      showAlert('Invalid Time', timeValidation.error || 'Please choose a valid time window.')
       return
     }
     const gs = parseInt(groupSize) || 1
@@ -186,26 +272,35 @@ export default function ReserveScreen({ profile, route }) {
         setSubmitting(false); return
       }
 
+      // Server-side overlap conflict check (matches website)
       const snap = await getDocs(query(
         collection(db, 'bookings'),
         where('room_id', '==', room.id),
-        where('booking_date', '==', date),
-        where('time', '==', time)
+        where('booking_date', '==', date)
       ))
       const ACTIVE_STATUSES = ['Pending', 'Confirmed', 'Checked-In', 'Active']
-      if (snap.docs.some(d => ACTIVE_STATUSES.includes(d.data().status))) {
-        showAlert('Slot Taken', 'This slot is already booked. Please choose another.')
+      const hasConflict = snap.docs.some(d => {
+        const data = d.data()
+        if (!ACTIVE_STATUSES.includes(data.status)) return false
+        const other = parseTimeRangeToMinutes(data.time)
+        return other && rangesOverlap(startMin, endMin, other.startMin, other.endMin)
+      })
+      if (hasConflict) {
+        showAlert('Time Conflict', 'This time overlaps with another reservation. Please choose a different time.')
         setSubmitting(false); return
       }
       const id = Math.random().toString(36).slice(2, 8).toUpperCase()
       const formattedDate = new Date(date + 'T00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-      await addDoc(collection(db, 'bookings'), {
+      const studentName = profile?.name || 'Unknown Student'
+      await setDoc(doc(db, 'bookings', id), {
         id,
         user_id: auth.currentUser.uid,
-        student_name: profile?.name || '',
-        student_id: profile?.student_id || '',
+        student_name: studentName,
+        name: studentName,
+        student_id: profile?.student_id || auth.currentUser.uid,
         room_id: room.id,
         room_name: room.name,
+        facility: room.name,
         booking_date: date,
         date: formattedDate,
         time,
@@ -220,7 +315,7 @@ export default function ReserveScreen({ profile, route }) {
   }
 
   function reset() {
-    setStep(0); setRoom(null); setDate(''); setTime(null)
+    setStep(0); setRoom(null); setDate(''); setStartText('8:00 AM'); setEndText('10:00 AM')
     setPurpose(''); setGroupSize('1'); setDone(false); setBookingId('')
   }
 
@@ -329,7 +424,8 @@ export default function ReserveScreen({ profile, route }) {
   const canNext = !(
     (step === 0 && !room) ||
     (step === 1 && !date) ||
-    (step === 2 && !time)
+    (step === 2 && !timeValidation.valid) ||
+    (step === 3 && sanitizeText(purpose).length < 5)
   )
 
   return (
@@ -441,42 +537,131 @@ export default function ReserveScreen({ profile, route }) {
             </View>
           )}
 
-          {/* Step 2 — Time (2-column grid) */}
+          {/* Step 2 — Typed Open-Time Selection (2 hrs max, matches website) */}
           {step === 2 && (
             <View>
-              <Text style={[s.stepHeading, { color: theme.text }]}>Pick a Time Slot</Text>
-              <View style={s.timeGrid}>
-                {TIME_SLOTS.map(t => {
-                  const active = time === t
-                  const taken = takenSlots.includes(t)
-                  const past = !isSlotBookable(t, date)
-                  const disabled = taken || past
-                  const [start, end] = t.split(' – ')
-                  return (
-                    <TouchableOpacity
-                      key={t}
-                      onPress={() => !disabled && setTime(t)}
-                      style={[s.timeCard, { backgroundColor: theme.card }, active && s.timeCardActive, disabled && s.timeCardTaken]}
-                      activeOpacity={disabled ? 1 : 0.8}
-                      disabled={disabled}
-                    >
-                      <Clock size={14} color={disabled ? COLORS.gray300 : active ? COLORS.white : COLORS.primary} style={{ marginBottom: 6 }} />
-                      <Text style={[s.timeStart, { color: theme.text }, active && s.timeStartActive, disabled && s.timeStartTaken]}>{start}</Text>
-                      <Text style={[s.timeEnd, active && s.timeEndActive, disabled && s.timeEndTaken]}>to {end}</Text>
-                      {active && <View style={s.timeCheck}><Check size={10} color={COLORS.primary} /></View>}
-                      {taken && !past && (
-                        <View style={s.takenBadge}>
-                          <Text style={s.takenBadgeText}>Booked</Text>
+              <View style={s.openTimeHeader}>
+                <Text style={[s.stepHeading, { color: theme.text, marginBottom: 0 }]}>Enter Time (2 hrs max)</Text>
+                <Text style={[s.openTimeMeta, { color: theme.textMuted }]}>8:00 AM – 4:00 PM</Text>
+              </View>
+
+              {/* Typed Start & End Time inputs */}
+              <View style={s.timeInputRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.inputLabel, { color: theme.textSub, marginTop: 14 }]}>
+                    Start Time <Text style={{ color: COLORS.red }}>*</Text>
+                  </Text>
+                  <TextInput
+                    style={[s.timeInputBox, { backgroundColor: theme.input, borderColor: theme.inputBorder, color: theme.text }]}
+                    value={startText}
+                    onChangeText={(val) => {
+                      setStartText(val)
+                      const sm = parseSingleTimeMin(val)
+                      if (sm !== null && sm >= OPERATING_START_MIN && sm < OPERATING_END_MIN) {
+                        if (endMin === null || endMin <= sm || endMin - sm > MAX_BOOKING_MINS) {
+                          setEndText(fmtMin12(Math.min(sm + MAX_BOOKING_MINS, OPERATING_END_MIN)))
+                        }
+                      }
+                    }}
+                    placeholder="e.g. 9:00 AM"
+                    placeholderTextColor={COLORS.gray400}
+                    autoCapitalize="characters"
+                    maxLength={10}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.inputLabel, { color: theme.textSub, marginTop: 14 }]}>
+                    End Time <Text style={s.inputHint}>(max 2h)</Text>
+                  </Text>
+                  <TextInput
+                    style={[s.timeInputBox, { backgroundColor: theme.input, borderColor: theme.inputBorder, color: theme.text }]}
+                    value={endText}
+                    onChangeText={setEndText}
+                    placeholder="e.g. 11:00 AM"
+                    placeholderTextColor={COLORS.gray400}
+                    autoCapitalize="characters"
+                    maxLength={10}
+                  />
+                </View>
+              </View>
+
+              {/* Quick Duration shortcuts */}
+              {startMin !== null && startMin >= OPERATING_START_MIN && startMin < OPERATING_END_MIN && (
+                <>
+                  <Text style={[s.inputLabel, { color: theme.textSub, marginTop: 14 }]}>Quick Duration</Text>
+                  <View style={s.durRow}>
+                    {DURATION_OPTIONS.map(mins => {
+                      const targetEnd = startMin + mins
+                      const disabled = targetEnd > OPERATING_END_MIN
+                      const active = endMin === targetEnd
+                      return (
+                        <TouchableOpacity
+                          key={mins}
+                          disabled={disabled}
+                          onPress={() => setEndText(fmtMin12(targetEnd))}
+                          style={[
+                            s.durBtn,
+                            { backgroundColor: theme.card, borderColor: theme.cardBorder },
+                            active && s.durBtnActive,
+                            disabled && { opacity: 0.35 },
+                          ]}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={[s.durBtnText, { color: theme.text }, active && s.durBtnTextActive]}>
+                            {formatDurationLabel(mins)}
+                          </Text>
+                        </TouchableOpacity>
+                      )
+                    })}
+                  </View>
+                </>
+              )}
+
+              {/* Live validation banner */}
+              {timeValidation.valid ? (
+                <View style={s.validBanner}>
+                  <CheckCircle2 size={16} color="#059669" />
+                  <Text style={s.validBannerText}>
+                    Available: {timeValidation.formattedTime} ({formatDurationLabel(timeValidation.durationMins)})
+                  </Text>
+                </View>
+              ) : (
+                <View style={s.errorBanner}>
+                  <AlertCircle size={16} color="#DC2626" />
+                  <Text style={s.errorBannerText}>{timeValidation.error}</Text>
+                </View>
+              )}
+
+              {/* Room's Reserved & Open Windows for this date */}
+              <View style={[s.windowsCard, { backgroundColor: theme.card, borderColor: theme.cardBorder }]}>
+                <View style={{ marginBottom: 10 }}>
+                  <Text style={[s.windowsLabel, { color: theme.textMuted }]}>RESERVED ON THIS DAY ({roomDayBookings.length})</Text>
+                  {roomDayBookings.length === 0 ? (
+                    <Text style={[s.windowsEmpty, { color: theme.textSub }]}>No reservations yet — full day is open</Text>
+                  ) : (
+                    <View style={s.windowsTags}>
+                      {roomDayBookings.map((b, idx) => (
+                        <View key={idx} style={s.reservedTag}>
+                          <Text style={s.reservedTagText}>{b.time}</Text>
                         </View>
-                      )}
-                      {past && !taken && (
-                        <View style={[s.takenBadge, { backgroundColor: '#9CA3AF' }]}>
-                          <Text style={s.takenBadgeText}>Past</Text>
+                      ))}
+                    </View>
+                  )}
+                </View>
+                <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.cardBorder, paddingTop: 10 }}>
+                  <Text style={[s.windowsLabel, { color: theme.textMuted }]}>OPEN WINDOWS</Text>
+                  {freeWindows.length === 0 ? (
+                    <Text style={[s.windowsEmpty, { color: '#DC2626' }]}>Fully booked for this date</Text>
+                  ) : (
+                    <View style={s.windowsTags}>
+                      {freeWindows.map((w, idx) => (
+                        <View key={idx} style={s.openTag}>
+                          <Text style={s.openTagText}>{fmtMin12(w.startMin)} – {fmtMin12(w.endMin)}</Text>
                         </View>
-                      )}
-                    </TouchableOpacity>
-                  )
-                })}
+                      ))}
+                    </View>
+                  )}
+                </View>
               </View>
             </View>
           )}
@@ -485,11 +670,31 @@ export default function ReserveScreen({ profile, route }) {
           {step === 3 && (
             <View>
               <Text style={[s.stepHeading, { color: theme.text }]}>Booking Details</Text>
+              <Text style={[s.inputLabel, { color: theme.textSub }]}>Quick Purpose</Text>
+              <View style={s.purposePresets}>
+                {PURPOSES.map(p => {
+                  const active = purpose === p
+                  return (
+                    <TouchableOpacity
+                      key={p}
+                      onPress={() => setPurpose(p === 'Other' ? '' : p)}
+                      style={[
+                        s.purposeChip,
+                        { backgroundColor: theme.card, borderColor: theme.cardBorder },
+                        active && s.purposeChipActive,
+                      ]}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={[s.purposeChipText, { color: theme.textSub }, active && s.purposeChipTextActive]}>{p}</Text>
+                    </TouchableOpacity>
+                  )
+                })}
+              </View>
               <Text style={[s.inputLabel, { color: theme.textSub }]}>Purpose <Text style={{ color: COLORS.red }}>*</Text></Text>
               <TextInput
                 style={[s.textArea, { backgroundColor: theme.input, borderColor: theme.inputBorder, color: theme.text }]}
                 multiline numberOfLines={3}
-                placeholder="e.g. Group study session for finals"
+                placeholder="e.g. Group study session for finals (min 5 characters)"
                 placeholderTextColor={COLORS.gray400}
                 value={purpose}
                 onChangeText={setPurpose}
@@ -707,4 +912,32 @@ const s = StyleSheet.create({
   previewOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.82)', justifyContent: 'center', alignItems: 'center', padding: 20 },
   previewContent: { width: '100%', maxWidth: 360 },
   previewDismissHint: { textAlign: 'center', color: 'rgba(255,255,255,0.4)', fontSize: 12, marginTop: 14 },
+
+  // Flexible open-time booking (matches website)
+  openTimeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
+  openTimeMeta: { fontSize: 11, ...FONTS.semibold },
+  timeInputRow: { flexDirection: 'row', gap: 12 },
+  timeInputBox: { borderWidth: 1.5, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, ...FONTS.bold },
+  durRow: { flexDirection: 'row', gap: 8 },
+  durBtn: { flex: 1, paddingVertical: 11, borderRadius: 12, borderWidth: 1.5, alignItems: 'center' },
+  durBtnActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+  durBtnText: { fontSize: 12.5, ...FONTS.bold },
+  durBtnTextActive: { color: COLORS.white },
+  validBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 14, paddingHorizontal: 14, paddingVertical: 11, borderRadius: 12, backgroundColor: 'rgba(16,185,129,0.12)', borderWidth: 1, borderColor: 'rgba(16,185,129,0.3)' },
+  validBannerText: { fontSize: 12.5, ...FONTS.bold, color: '#059669', flex: 1 },
+  errorBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 14, paddingHorizontal: 14, paddingVertical: 11, borderRadius: 12, backgroundColor: 'rgba(239,68,68,0.12)', borderWidth: 1, borderColor: 'rgba(239,68,68,0.3)' },
+  errorBannerText: { fontSize: 12.5, ...FONTS.bold, color: '#DC2626', flex: 1 },
+  windowsCard: { marginTop: 16, borderRadius: 16, padding: 14, borderWidth: 1 },
+  windowsLabel: { fontSize: 10, ...FONTS.bold, letterSpacing: 0.8, marginBottom: 6 },
+  windowsEmpty: { fontSize: 12, ...FONTS.medium },
+  windowsTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  reservedTag: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, backgroundColor: 'rgba(239,68,68,0.12)' },
+  reservedTagText: { fontSize: 11, ...FONTS.bold, color: '#DC2626' },
+  openTag: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, backgroundColor: 'rgba(16,185,129,0.12)' },
+  openTagText: { fontSize: 11, ...FONTS.bold, color: '#059669' },
+  purposePresets: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
+  purposeChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 20, borderWidth: 1 },
+  purposeChipActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+  purposeChipText: { fontSize: 12, ...FONTS.semibold },
+  purposeChipTextActive: { color: COLORS.white },
 })

@@ -8,7 +8,11 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "ph.edu.uspf.lcspace"
+      "bundleIdentifier": "ph.edu.uspf.lcspace",
+      "infoPlist": {
+        "NSCameraUsageDescription": "LCspace needs camera access for Cyberspace video sessions.",
+        "NSMicrophoneUsageDescription": "LCspace needs microphone access for Cyberspace audio sessions."
+      }
     },
     "android": {
       "package": "ph.edu.uspf.lcspace",
@@ -22,6 +26,9 @@
         "android.permission.READ_MEDIA_IMAGES",
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.READ_MEDIA_VIDEO"
       ]
     },
@@ -33,6 +40,11 @@
         "projectId": "8bcfff67-6efe-417e-b682-69d5995f5401"
       }
     },
-    "owner": "kenneth.0303"
+    "owner": "kenneth.0303",
+    "plugins": [
+      "expo-dev-client",
+      "expo-sharing",
+      "expo-status-bar"
+    ]
   }
 }

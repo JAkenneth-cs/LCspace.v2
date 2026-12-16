@@ -10,15 +10,35 @@ import { COLORS, FONTS } from '../lib/theme'
 import { useTheme } from '../lib/ThemeContext'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import {
-  Scale, Clock, ShieldCheck, LogOut,
-  FileText, Building, Info, Monitor, Lock, Wifi, Shield,
-  Camera, Moon, Sun, ChevronRight, Check, TriangleAlert, Mail, Key, ChevronDown,
-  X, PenLine, User, BookOpen,
-} from 'lucide-react-native'
+  Scales as Scale,
+  Clock,
+  ShieldCheck,
+  SignOut as LogOut,
+  FileText,
+  Buildings as Building,
+  Info,
+  Desktop as Monitor,
+  LockKey as Lock,
+  WifiHigh as Wifi,
+  Shield,
+  Camera,
+  Moon,
+  Sun,
+  CaretRight as ChevronRight,
+  Check,
+  Warning as TriangleAlert,
+  EnvelopeSimple as Mail,
+  Key,
+  CaretDown as ChevronDown,
+  X,
+  PencilSimpleLine as PenLine,
+  IdentificationCard as User,
+  GraduationCap as BookOpen,
+} from 'phosphor-react-native'
 import * as ImagePicker from 'expo-image-picker'
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator'
 import { sanitizeName, sanitizeText, sanitizeEmail, isValidEmail } from '../lib/validation'
-import { digestStringAsync, CryptoDigestAlgorithm } from 'expo-crypto'
+import { sha256 } from '../lib/crypto'
 import { useAlert } from '../components/AlertModal'
 
 const SHEET_MAX = Dimensions.get('window').height * 0.62
@@ -127,7 +147,7 @@ const CYBER_SECTIONS = [
   },
 ]
 
-export default function ProfileScreen({ profile }) {
+export default function ProfileScreen({ profile, route }) {
   const { theme, current, setTheme } = useTheme()
   const name = profile?.preferred_name || profile?.name || 'Student'
   const avatar = profile?.photo_url ||
@@ -137,6 +157,12 @@ export default function ProfileScreen({ profile }) {
 
   const { showAlert, AlertHost } = useAlert()
   const [modal, setModal] = useState(null)
+
+  useEffect(() => {
+    if (route?.params?.openModal) {
+      setModal(route.params.openModal)
+    }
+  }, [route?.params?.openModal, route?.params?.ts])
   const [prefName, setPrefName] = useState(profile?.preferred_name || '')
   const [savingName, setSavingName] = useState(false)
   const [resetSent, setResetSent] = useState(false)
@@ -224,7 +250,7 @@ export default function ProfileScreen({ profile }) {
     setSavingRecovery(true)
     try {
       // Hash the answer before storing — case-insensitive, trimmed.
-      const answerHash = await digestStringAsync(CryptoDigestAlgorithm.SHA256, cleanAnswer.trim().toLowerCase())
+      const answerHash = await sha256(cleanAnswer.trim().toLowerCase())
       await updateDoc(doc(db, 'users', profile.uid), {
         recovery_email: cleanEmail,
         recovery_question: cleanQuestion,
@@ -335,7 +361,7 @@ export default function ProfileScreen({ profile }) {
           <View style={[s.hero, { backgroundColor: theme.type === 'dark' ? theme.bg : COLORS.primary }]}>
             <Text style={s.appLabel}>PROFILE</Text>
             <View style={s.avatarWrap}>
-              <TouchableOpacity onPress={handlePhotoPress} disabled={photoUploading} activeOpacity={0.8}>
+              <TouchableOpacity onPress={() => setModal('viewPhoto')} disabled={photoUploading} activeOpacity={0.8}>
                 {photoUploading
                   ? <View style={[s.avatar, { justifyContent: 'center', alignItems: 'center', backgroundColor: 'rgba(0,0,0,0.3)' }]}>
                     <ActivityIndicator color={COLORS.white} />
@@ -350,25 +376,50 @@ export default function ProfileScreen({ profile }) {
                   </View>
                 )}
               </TouchableOpacity>
-              {profile?.photo_url && !photoUploading && (
-                <TouchableOpacity onPress={handleDeletePhoto} style={s.removePhotoBadge}>
-                  <X size={11} color={COLORS.white} />
-                </TouchableOpacity>
-              )}
             </View>
             {photoLocked && (
               <Text style={s.photoLockedText}>Photo locked until {unlockDate}</Text>
             )}
             <Text style={s.heroName}>{name}</Text>
             <Text style={s.heroDept}>{profile?.department || 'Student'}</Text>
-            <View style={s.idPill}>
-              <Text style={s.idPillText}>{profile?.student_id || '—'}</Text>
+            <View style={s.heroPillsRow}>
+              <View style={s.idPill}>
+                <Text style={s.idPillText}>{profile?.student_id || '—'}</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setModal('appeal')}
+                style={[
+                  s.heroStrikePill,
+                  strikes >= 2 && { borderColor: 'rgba(239,68,68,0.55)', backgroundColor: 'rgba(239,68,68,0.16)' },
+                ]}
+                activeOpacity={0.75}
+              >
+                <Text style={s.heroStrikeLabel}>Strikes</Text>
+                <View style={s.heroStrikePips}>
+                  {[1, 2, 3].map(i => (
+                    <View
+                      key={i}
+                      style={[
+                        s.heroStrikePip,
+                        {
+                          backgroundColor: i <= strikes
+                            ? (strikes >= 2 ? '#EF4444' : '#F59E0B')
+                            : 'rgba(255,255,255,0.22)',
+                        },
+                      ]}
+                    />
+                  ))}
+                </View>
+                <Text style={[s.heroStrikeCount, strikes >= 2 && { color: '#FCA5A5' }, strikes === 1 && { color: '#FCD34D' }]}>
+                  {strikes}/3
+                </Text>
+              </TouchableOpacity>
             </View>
           </View>
 
           {/* ── Account ── */}
           <Text style={[s.groupLabel, { color: theme.label }]}>Account</Text>
-          <View style={[s.card, { backgroundColor: theme.card }]}>
+          <View style={s.sectionGroup}>
             <SettingsRow icon={PenLine} iconBg="#EEF0FA" iconColor={COLORS.primary}
               label="Preferred Name" value={profile?.preferred_name || 'Not set'}
               onPress={() => { setPrefName(profile?.preferred_name || ''); setModal('name') }} theme={theme} />
@@ -383,7 +434,7 @@ export default function ProfileScreen({ profile }) {
 
           {/* ── Institutional Details ── */}
           <Text style={[s.groupLabel, { color: theme.label }]}>Institutional Details</Text>
-          <View style={[s.card, { backgroundColor: theme.card }]}>
+          <View style={s.sectionGroup}>
             <SettingsRow icon={BookOpen} iconBg="#F0FDF4" iconColor="#10B981"
               label="Department" value={profile?.department || '—'} theme={theme} />
             <SettingsRow icon={ShieldCheck} iconBg={isActive ? '#F0FDF4' : '#FEE2E2'} iconColor={isActive ? '#10B981' : COLORS.red}
@@ -405,38 +456,60 @@ export default function ProfileScreen({ profile }) {
               onPress={() => setModal('appeal')} last theme={theme} />
           </View>
 
-          {/* ── Appearance + Recovery in a row ── */}
+          {/* ── Preferences ── */}
           <Text style={[s.groupLabel, { color: theme.label }]}>Preferences</Text>
-          <View style={[s.card, { backgroundColor: theme.card }]}>
-            <View style={[s.row, { paddingBottom: 10, borderBottomWidth: 0 }]}>
+          <View style={s.sectionGroup}>
+            <View style={[s.row, { borderBottomColor: theme.cardBorder }]}>
               <View style={[s.rowIcon, { backgroundColor: theme.type === 'dark' ? '#312E5C' : '#FEF3C7' }]}>
-                {theme.type === 'dark' ? <Moon size={15} color="#A78BFA" /> : <Sun size={15} color="#F59E0B" />}
+                {theme.type === 'dark'
+                  ? <Moon size={17} color="#A78BFA" weight="duotone" />
+                  : <Sun size={17} color="#F59E0B" weight="duotone" />}
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={[s.rowLabel, { color: theme.text }]}>Appearance</Text>
-                <Text style={s.rowValue}>{current.charAt(0).toUpperCase() + current.slice(1)} mode active</Text>
+                <Text style={s.rowValue}>{current === 'dark' ? 'Dark mode' : 'Light mode'}</Text>
               </View>
-            </View>
-
-            <View style={s.themeGrid}>
-              {[
-                { id: 'light', label: 'Light', icon: Sun, color: '#F59E0B' },
-                { id: 'dark', label: 'Dark', icon: Moon, color: '#A78BFA' },
-              ].map(t => (
-                <TouchableOpacity
-                  key={t.id}
-                  onPress={() => setTheme(t.id)}
-                  style={[
-                    s.themeBtn,
-                    { backgroundColor: theme.input, borderColor: current === t.id ? COLORS.primary : theme.inputBorder },
-                    current === t.id && { borderWidth: 2 }
-                  ]}
-                  activeOpacity={0.7}
-                >
-                  <t.icon size={16} color={current === t.id ? COLORS.primary : t.color} />
-                  <Text style={[s.themeBtnText, { color: current === t.id ? COLORS.primary : theme.textSub }]}>{t.label}</Text>
-                </TouchableOpacity>
-              ))}
+              <View style={[s.themePillTrack, { backgroundColor: theme.type === 'dark' ? 'rgba(255,255,255,0.08)' : '#EAECF4' }]}>
+                {[
+                  { id: 'light', label: 'Light', Icon: Sun, activeColor: '#F59E0B' },
+                  { id: 'dark', label: 'Dark', Icon: Moon, activeColor: '#A78BFA' },
+                ].map(t => {
+                  const active = current === t.id
+                  return (
+                    <TouchableOpacity
+                      key={t.id}
+                      onPress={() => setTheme(t.id)}
+                      style={[
+                        s.themePillOpt,
+                        active && {
+                          backgroundColor: theme.type === 'dark' ? COLORS.primary : COLORS.white,
+                          shadowColor: '#000',
+                          shadowOpacity: 0.08,
+                          shadowRadius: 4,
+                          shadowOffset: { width: 0, height: 1 },
+                          elevation: 2,
+                        },
+                      ]}
+                      activeOpacity={0.75}
+                    >
+                      <t.Icon
+                        size={14}
+                        color={active ? t.activeColor : theme.textMuted}
+                        weight={active ? 'fill' : 'regular'}
+                      />
+                      <Text
+                        style={[
+                          s.themePillText,
+                          { color: active ? theme.text : theme.textMuted },
+                          active && FONTS.bold,
+                        ]}
+                      >
+                        {t.label}
+                      </Text>
+                    </TouchableOpacity>
+                  )
+                })}
+              </View>
             </View>
 
             <SettingsRow icon={Lock} iconBg="#FEE2E2" iconColor="#EF4444"
@@ -448,7 +521,7 @@ export default function ProfileScreen({ profile }) {
 
           {/* ── Resources ── */}
           <Text style={[s.groupLabel, { color: theme.label }]}>Resources</Text>
-          <View style={[s.card, { backgroundColor: theme.card }]}>
+          <View style={s.sectionGroup}>
             <SettingsRow icon={FileText} iconBg="#DBEAFE" iconColor="#3B82F6"
               label="Guide & Rules" value="Booking and facility guidelines"
               onPress={() => setModal('guide')} theme={theme} />
@@ -458,16 +531,16 @@ export default function ProfileScreen({ profile }) {
           </View>
 
           {/* ── Log out ── */}
-          <View style={[s.card, s.logoutCard, { backgroundColor: theme.card }]}>
+          <View style={[s.sectionGroup, s.logoutCard]}>
             <TouchableOpacity onPress={handleLogout} activeOpacity={0.7} style={s.logoutRow}>
               <View style={[s.rowIcon, { backgroundColor: '#FEE2E2' }]}>
-                <LogOut size={15} color={COLORS.red} />
+                <LogOut size={17} color={COLORS.red} weight="duotone" />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={s.logoutLabel}>Log Out</Text>
                 <Text style={s.rowValue}>End your current session</Text>
               </View>
-              <ChevronRight size={15} color={COLORS.gray300} />
+              <ChevronRight size={15} color={COLORS.gray300} weight="bold" />
             </TouchableOpacity>
           </View>
 
@@ -477,6 +550,50 @@ export default function ProfileScreen({ profile }) {
             <Text style={[s.footerSub, { color: theme.textMuted }]}>Learning Commons Space · USPF</Text>
           </View>
         </ScrollView>
+
+        {/* ── View Full Profile Photo Modal ── */}
+        <Modal visible={modal === 'viewPhoto'} transparent animationType="fade" onRequestClose={closeModal}>
+          <View style={s.photoViewerOverlay}>
+            <TouchableOpacity style={StyleSheet.absoluteFill} onPress={closeModal} activeOpacity={1} />
+            <TouchableOpacity onPress={closeModal} style={s.photoViewerClose} activeOpacity={0.8}>
+              <X size={20} color={COLORS.white} weight="bold" />
+            </TouchableOpacity>
+
+            <View style={s.photoViewerContent}>
+              <Image source={{ uri: avatar }} style={s.photoViewerImg} resizeMode="cover" />
+              <Text style={s.photoViewerName}>{name}</Text>
+              <Text style={s.photoViewerSub}>{profile?.student_id || 'Student'}</Text>
+
+              <View style={s.photoViewerActions}>
+                {!photoLocked ? (
+                  <>
+                    <TouchableOpacity
+                      onPress={() => { closeModal(); setTimeout(handlePhotoPress, 200) }}
+                      style={s.photoViewerBtn}
+                      activeOpacity={0.85}
+                    >
+                      <Camera size={16} color={COLORS.primary} weight="duotone" />
+                      <Text style={s.photoViewerBtnText}>Change Photo</Text>
+                    </TouchableOpacity>
+                    {profile?.photo_url && (
+                      <TouchableOpacity
+                        onPress={() => { closeModal(); setTimeout(handleDeletePhoto, 200) }}
+                        style={s.photoViewerDeleteBtn}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={s.photoViewerDeleteText}>Remove</Text>
+                      </TouchableOpacity>
+                    )}
+                  </>
+                ) : (
+                  <View style={s.photoViewerLockedPill}>
+                    <Text style={s.photoViewerLockedText}>Photo locked until {unlockDate}</Text>
+                  </View>
+                )}
+              </View>
+            </View>
+          </View>
+        </Modal>
 
         {/* ── Preferred Name — Half-screen sheet ── */}
         <Modal visible={modal === 'name'} transparent animationType="slide" onRequestClose={closeModal}>
@@ -771,13 +888,13 @@ function SettingsRow({ icon: Icon, iconBg, iconColor, label, value, onPress, las
   const content = (
     <View style={[s.row, { borderBottomColor: theme?.cardBorder || COLORS.gray100 }, last && s.rowLast]}>
       <View style={[s.rowIcon, { backgroundColor: iconBg }]}>
-        <Icon size={15} color={iconColor || COLORS.primary} />
+        <Icon size={17} color={iconColor || COLORS.primary} weight="duotone" />
       </View>
       <View style={{ flex: 1 }}>
         <Text style={[s.rowLabel, { color: theme?.text || COLORS.gray900 }]}>{label}</Text>
         <Text style={[s.rowValue, valueColor && { color: valueColor }]} numberOfLines={1}>{value}</Text>
       </View>
-      {onPress && <ChevronRight size={15} color={COLORS.gray300} />}
+      {onPress && <ChevronRight size={15} color={COLORS.gray300} weight="bold" />}
     </View>
   )
   return onPress
@@ -835,15 +952,21 @@ const s = StyleSheet.create({
   heroDept: { fontSize: 11, color: 'rgba(255,255,255,0.45)', ...FONTS.medium, marginBottom: 8 },
   idPill: { backgroundColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 16 },
   idPillText: { fontSize: 11, ...FONTS.bold, color: 'rgba(255,255,255,0.65)', fontFamily: 'monospace' },
+  heroPillsRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' },
+  heroStrikePill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.1)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 16 },
+  heroStrikeLabel: { fontSize: 11, ...FONTS.semibold, color: 'rgba(255,255,255,0.7)' },
+  heroStrikePips: { flexDirection: 'row', alignItems: 'center', gap: 3.5 },
+  heroStrikePip: { width: 6.5, height: 6.5, borderRadius: 3.25 },
+  heroStrikeCount: { fontSize: 11, ...FONTS.bold, color: 'rgba(255,255,255,0.85)', fontFamily: 'monospace' },
 
-  // Section groups
-  groupLabel: { fontSize: 11, ...FONTS.bold, textTransform: 'uppercase', letterSpacing: 0.9, marginHorizontal: 16, marginTop: 20, marginBottom: 8 },
-  card: { borderRadius: 18, marginHorizontal: 16, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 10, elevation: 3 },
+  // Section groups (clean unboxed layout)
+  groupLabel: { fontSize: 11, ...FONTS.bold, textTransform: 'uppercase', letterSpacing: 0.9, marginHorizontal: 20, marginTop: 22, marginBottom: 4 },
+  sectionGroup: { paddingHorizontal: 4 },
 
   // Row
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth },
   rowLast: { borderBottomWidth: 0 },
-  rowIcon: { width: 34, height: 34, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
+  rowIcon: { width: 36, height: 36, borderRadius: 18, justifyContent: 'center', alignItems: 'center' },
   rowLabel: { fontSize: 13, ...FONTS.semibold, marginBottom: 1 },
   rowValue: { fontSize: 12, color: COLORS.gray400 },
 
@@ -902,13 +1025,13 @@ const s = StyleSheet.create({
   fullModal: { flex: 1 },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 18, borderBottomWidth: 1 },
   modalTitle: { fontSize: 18, ...FONTS.extrabold },
-  closeBtn: { width: 34, height: 34, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
+  closeBtn: { width: 34, height: 34, borderRadius: 17, justifyContent: 'center', alignItems: 'center' },
   modalBody: { padding: 20, paddingBottom: 40 },
 
   // Info sections
   infoSection: { borderRadius: 16, padding: 16, marginBottom: 14, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
   infoSectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
-  infoSectionIcon: { width: 32, height: 32, borderRadius: 9, justifyContent: 'center', alignItems: 'center' },
+  infoSectionIcon: { width: 34, height: 34, borderRadius: 17, justifyContent: 'center', alignItems: 'center' },
   infoSectionTitle: { fontSize: 14, ...FONTS.bold },
   infoItem: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 10 },
   infoBullet: { width: 5, height: 5, borderRadius: 2.5, backgroundColor: COLORS.primary, marginTop: 7, flexShrink: 0 },
@@ -939,24 +1062,38 @@ const s = StyleSheet.create({
   appealDotsLabel: { fontSize: 11, flex: 1 },
   appealCharCount: { fontSize: 11, textAlign: 'right', marginTop: -10, marginBottom: 14 },
 
-  themeGrid: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 20,
-    paddingHorizontal: 4,
-  },
-  themeBtn: {
-    flex: 1,
+  themePillTrack: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
-    borderRadius: 12,
-    borderWidth: 1.5,
+    padding: 3,
+    borderRadius: 20,
+    gap: 2,
   },
-  themeBtnText: {
+  themePillOpt: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 17,
+  },
+  themePillText: {
     fontSize: 12,
-    ...FONTS.bold,
+    ...FONTS.medium,
   },
+
+  // Fullscreen profile photo viewer
+  photoViewerOverlay: { flex: 1, backgroundColor: 'rgba(6, 8, 18, 0.92)', justifyContent: 'center', alignItems: 'center', padding: 24 },
+  photoViewerClose: { position: 'absolute', top: 54, right: 20, width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.14)', justifyContent: 'center', alignItems: 'center', zIndex: 10 },
+  photoViewerContent: { alignItems: 'center', width: '100%' },
+  photoViewerImg: { width: 260, height: 260, borderRadius: 130, borderWidth: 3, borderColor: 'rgba(245, 201, 0, 0.65)', marginBottom: 18 },
+  photoViewerName: { fontSize: 20, ...FONTS.extrabold, color: COLORS.white, marginBottom: 4 },
+  photoViewerSub: { fontSize: 13, color: 'rgba(255,255,255,0.55)', fontFamily: 'monospace', marginBottom: 22 },
+  photoViewerActions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  photoViewerBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: COLORS.accent, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 24 },
+  photoViewerBtnText: { fontSize: 14, ...FONTS.bold, color: COLORS.primary },
+  photoViewerDeleteBtn: { paddingHorizontal: 18, paddingVertical: 12, borderRadius: 24, backgroundColor: 'rgba(239, 68, 68, 0.18)', borderWidth: 1, borderColor: 'rgba(239, 68, 68, 0.4)' },
+  photoViewerDeleteText: { fontSize: 14, ...FONTS.bold, color: '#FCA5A5' },
+  photoViewerLockedPill: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.1)' },
+  photoViewerLockedText: { fontSize: 12, color: 'rgba(255,255,255,0.7)', ...FONTS.medium },
 })

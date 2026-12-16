@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app'
 import { initializeAuth, getReactNativePersistence } from 'firebase/auth'
 import { initializeFirestore } from 'firebase/firestore'
+import { getFunctions, httpsCallable } from 'firebase/functions'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 
 const firebaseConfig = {
@@ -18,9 +19,16 @@ export const auth = initializeAuth(app, {
   persistence: getReactNativePersistence(AsyncStorage)
 })
 
-// React Native's default Firestore transport often loads data once but then
-// stops receiving live onSnapshot updates. Forcing long-polling makes realtime
-// listeners (announcements, bookings, mail, etc.) reliably stay in sync.
+// Auto-detect long polling when needed on React Native instead of forcing it,
+// which avoids 10s WebChannel stalls in Firebase v12 on iOS/Android.
 export const db = initializeFirestore(app, {
-  experimentalForceLongPolling: true,
+  experimentalAutoDetectLongPolling: true,
 })
+
+export const functions = getFunctions(app)
+
+export async function fetchAgoraToken(channelName, uid) {
+  const fn = httpsCallable(functions, 'getAgoraToken')
+  const res = await fn({ channelName, uid })
+  return res.data?.token || ''
+}

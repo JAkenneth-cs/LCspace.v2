@@ -4,11 +4,11 @@ import {
   Alert, ActivityIndicator, StatusBar, Modal,
 } from 'react-native'
 import Svg, { Defs, Path, Circle, G, Text as SvgText, TextPath, Rect } from 'react-native-svg'
-import { collection, query, where, onSnapshot, doc, updateDoc, deleteDoc, serverTimestamp } from 'firebase/firestore'
+import { collection, query, where, getDocs, onSnapshot, doc, updateDoc, deleteDoc, serverTimestamp } from 'firebase/firestore'
 import { auth, db } from '../lib/firebase'
 import { COLORS, FONTS } from '../lib/theme'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { ClipboardList, Clock, Users, X, Calendar, Download, ArrowLeft, FileText, Check, Trash2, Monitor } from 'lucide-react-native'
+import { ClipboardList, Clock, Users, X, Calendar, Download, ArrowLeft, FileText, Check, Trash2, Monitor, RefreshCw } from 'lucide-react-native'
 import { useNavigation } from '@react-navigation/native'
 import ViewShot from 'react-native-view-shot'
 import * as MediaLibrary from 'expo-media-library'
@@ -27,6 +27,44 @@ const STATUS_META = (isDark) => ({
 
 const FILTERS = ['All', 'Pending', 'Confirmed', 'Checked-In', 'Done', 'Cancelled']
 
+const OPERATING_END_MIN = 16 * 60 // 4:00 PM
+const MAX_RENEWAL_MINS = 120
+
+function parseSingleMin(str) {
+  const m = String(str || '').trim().match(/^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)$/i)
+  if (!m) return null
+  let h = parseInt(m[1], 10)
+  const mm = m[2] ? parseInt(m[2], 10) : 0
+  const period = m[3].toUpperCase()
+  if (period === 'PM' && h !== 12) h += 12
+  if (period === 'AM' && h === 12) h = 0
+  return h * 60 + mm
+}
+
+function parseTimeRange(timeStr) {
+  if (!timeStr) return null
+  const parts = String(timeStr).replace(/\u2013|\u2014|\u2012/g, '-').split('-').map(s => s.trim())
+  if (parts.length < 2) return null
+  const startMin = parseSingleMin(parts[0])
+  const endMin = parseSingleMin(parts[1])
+  if (startMin === null || endMin === null || endMin <= startMin) return null
+  return { startMin, endMin }
+}
+
+function fmtMin12(mins) {
+  const h24 = Math.floor(mins / 60)
+  const mm = mins % 60
+  const period = h24 >= 12 ? 'PM' : 'AM'
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12
+  return `${h12}:${String(mm).padStart(2, '0')} ${period}`
+}
+
+function fmtDur(mins) {
+  if (mins < 60) return `${mins} mins`
+  const h = mins / 60
+  return h === 1 ? '1 hr' : `${h} hrs`
+}
+
 export default function BookingsScreen() {
   const { theme } = useTheme()
   const isDark = theme.type === 'dark'
@@ -39,10 +77,73 @@ export default function BookingsScreen() {
   const [selectedBooking, setSelectedBooking] = useState(null)
   const [downloading, setDownloading] = useState(false)
   const [cyberspaceBooking, setCyberspaceBooking] = useState(null)
+  const [renewModal, setRenewModal] = useState(null) // { booking, addMins, roomBookings, submitting }
   const receiptRef = useRef()
 
+  async function openRenewModal(b) {
+    setRenewModal({ booking: b, addMins: 60, roomBookings: [], submitting: false })
+    try {
+      const snap = await getDocs(query(
+        collection(db, 'bookings'),
+        where('room_id', '==', b.room_id),
+        where('booking_date', '==', b.booking_date),
+      ))
+      const ACTIVE = ['Pending', 'Confirmed', 'Checked-In', 'Active']
+      const others = snap.docs
+        .map(d => ({ ...d.data(), docId: d.id }))
+        .filter(x => x.docId !== b.docId && ACTIVE.includes(x.status))
+      setRenewModal(prev => prev && prev.booking?.docId === b.docId ? { ...prev, roomBookings: others } : prev)
+    } catch { }
+  }
+
+  function validateRenewal(booking, addMins, roomBookings = []) {
+    if (!booking) return { valid: false, error: 'Booking not found.' }
+    if (booking.renewed) return { valid: false, error: 'This reservation has already used its 1-time renewal.' }
+    if (booking.renewal_status === 'Pending') return { valid: false, error: 'A renewal request is already pending admin approval.' }
+    const range = parseTimeRange(booking.time)
+    if (!range) return { valid: false, error: 'Cannot parse current booking time.' }
+    if (addMins < 30 || addMins > MAX_RENEWAL_MINS) return { valid: false, error: 'Extension must be between 30 mins and 2 hours.' }
+    const newEndMin = range.endMin + addMins
+    if (newEndMin > OPERATING_END_MIN) return { valid: false, error: 'Cannot extend past closing time (4:00 PM).' }
+    const conflict = roomBookings.find(other => {
+      const r = parseTimeRange(other.time)
+      return r && range.endMin < r.endMin && r.startMin < newEndMin
+    })
+    if (conflict) return { valid: false, error: `Overlaps with another reservation (${conflict.time}).` }
+    return {
+      valid: true,
+      newEndMin,
+      newTimeStr: `${fmtMin12(range.startMin)} \u2013 ${fmtMin12(newEndMin)}`,
+    }
+  }
+
+  async function submitRenewal() {
+    if (!renewModal) return
+    const { booking, addMins, roomBookings } = renewModal
+    const check = validateRenewal(booking, addMins, roomBookings)
+    if (!check.valid) {
+      showAlert('Cannot Extend', check.error)
+      return
+    }
+    setRenewModal(prev => prev ? { ...prev, submitting: true } : null)
+    try {
+      await updateDoc(doc(db, 'bookings', booking.docId), {
+        renewal_status: 'Pending',
+        renewal_requested_time: check.newTimeStr,
+        renewal_requested_end: fmtMin12(check.newEndMin),
+        renewal_duration_mins: addMins,
+        renewal_requested_at: serverTimestamp(),
+      })
+      setRenewModal(null)
+      showAlert('Extension Requested', `Requested extension to ${check.newTimeStr}. Admin will review your request.`)
+    } catch {
+      setRenewModal(prev => prev ? { ...prev, submitting: false } : null)
+      showAlert('Error', 'Unable to submit extension request. Please try again.')
+    }
+  }
+
   function canShowCyberspace(b) {
-    return b.status !== 'Cancelled'
+    return ['Pending', 'Confirmed', 'Checked-In', 'Active'].includes(b.status)
   }
 
 
@@ -282,10 +383,32 @@ export default function BookingsScreen() {
                     </Text>
                   )}
 
+                  {b.renewed && (
+                    <View style={s.renewBadgeGreen}>
+                      <Text style={s.renewBadgeGreenText}>Extended / Renewed</Text>
+                    </View>
+                  )}
+                  {b.renewal_status === 'Pending' && (
+                    <View style={s.renewBadgeAmber}>
+                      <Text style={s.renewBadgeAmberText}>Extension Pending ({b.renewal_requested_end || '+2h'})</Text>
+                    </View>
+                  )}
+                  {b.renewal_status === 'Rejected' && !b.renewed && (
+                    <View style={s.renewBadgeRed}>
+                      <Text style={s.renewBadgeRedText}>Extension Declined</Text>
+                    </View>
+                  )}
+
                   {/* Footer */}
                   <View style={[s.cardFooter, { borderTopColor: theme.cardBorder }]}>
                     <Text style={[s.bookingId, { color: theme.textMuted }]}>#{displayId}</Text>
                     <View style={s.cardActions}>
+                      {['Confirmed', 'Checked-In', 'Active'].includes(b.status) && !b.renewed && b.renewal_status !== 'Pending' && (
+                        <TouchableOpacity onPress={() => openRenewModal(b)} style={s.renewBtn}>
+                          <RefreshCw size={12} color="#B45309" />
+                          <Text style={s.renewBtnText}>Extend</Text>
+                        </TouchableOpacity>
+                      )}
                       {canShowCyberspace(b) && (
                         <TouchableOpacity onPress={() => setCyberspaceBooking(b)} style={s.cyberBtn}>
                           <Monitor size={12} color={COLORS.white} />
@@ -462,6 +585,83 @@ export default function BookingsScreen() {
           }}
         />
 
+        {/* ── 1-Time Renewal / Extend Modal ── */}
+        <Modal visible={!!renewModal} transparent animationType="fade" onRequestClose={() => setRenewModal(null)}>
+          <View style={s.renewOverlay}>
+            <TouchableOpacity style={StyleSheet.absoluteFill} onPress={() => setRenewModal(null)} activeOpacity={1} />
+            {renewModal && (() => {
+              const preview = validateRenewal(renewModal.booking, renewModal.addMins, renewModal.roomBookings)
+              return (
+                <View style={[s.renewCard, { backgroundColor: theme.card }]}>
+                  <View style={s.renewHeader}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.renewTitle}>Extend Reservation</Text>
+                      <Text style={s.renewSub}>1-time extension up to 2 hrs · Requires admin approval</Text>
+                    </View>
+                    <TouchableOpacity onPress={() => setRenewModal(null)} style={s.renewClose}>
+                      <X size={18} color={COLORS.white} />
+                    </TouchableOpacity>
+                  </View>
+
+                  <View style={s.renewBody}>
+                    <View style={[s.renewInfoBox, { backgroundColor: theme.bg, borderColor: theme.cardBorder }]}>
+                      <Text style={[s.renewInfoRoom, { color: theme.text }]}>{renewModal.booking.room_name}</Text>
+                      <Text style={[s.renewInfoMeta, { color: theme.textSub }]}>
+                        {renewModal.booking.booking_date} · {renewModal.booking.time}
+                      </Text>
+                    </View>
+
+                    <Text style={[s.renewDurLabel, { color: theme.textSub }]}>Extension Duration</Text>
+                    <View style={s.renewDurRow}>
+                      {[30, 60, 90, 120].map(mins => {
+                        const active = renewModal.addMins === mins
+                        return (
+                          <TouchableOpacity
+                            key={mins}
+                            onPress={() => setRenewModal(prev => prev ? { ...prev, addMins: mins } : null)}
+                            style={[
+                              s.renewDurBtn,
+                              { backgroundColor: theme.bg, borderColor: theme.cardBorder },
+                              active && s.renewDurBtnActive,
+                            ]}
+                            activeOpacity={0.8}
+                          >
+                            <Text style={[s.renewDurText, { color: theme.text }, active && s.renewDurTextActive]}>
+                              +{fmtDur(mins)}
+                            </Text>
+                          </TouchableOpacity>
+                        )
+                      })}
+                    </View>
+
+                    {preview.valid ? (
+                      <View style={s.renewPreviewOk}>
+                        <Text style={s.renewPreviewOkText}>New time: {preview.newTimeStr}</Text>
+                      </View>
+                    ) : (
+                      <View style={s.renewPreviewErr}>
+                        <Text style={s.renewPreviewErrText}>{preview.error}</Text>
+                      </View>
+                    )}
+
+                    <TouchableOpacity
+                      onPress={submitRenewal}
+                      disabled={!preview.valid || renewModal.submitting}
+                      style={[s.renewSubmitBtn, (!preview.valid || renewModal.submitting) && { opacity: 0.45 }]}
+                      activeOpacity={0.85}
+                    >
+                      {renewModal.submitting
+                        ? <ActivityIndicator color={COLORS.primary} />
+                        : <Text style={s.renewSubmitText}>Request Extension</Text>
+                      }
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              )
+            })()}
+          </View>
+        </Modal>
+
         <AlertHost />
       </SafeAreaView>
     </View>
@@ -606,4 +806,36 @@ const s = StyleSheet.create({
   cancelFromReceiptText: { fontSize: 14, ...FONTS.semibold, color: COLORS.red },
   deleteFromReceiptBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: COLORS.gray100, borderRadius: 16, paddingVertical: 14 },
   deleteFromReceiptText: { fontSize: 14, ...FONTS.semibold, color: COLORS.gray500 },
+
+  // Extend / Renewal styles
+  renewBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#FDE68A' },
+  renewBtnText: { fontSize: 11, ...FONTS.bold, color: '#B45309' },
+  renewBadgeGreen: { alignSelf: 'flex-start', marginTop: 6, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: 'rgba(16,185,129,0.12)' },
+  renewBadgeGreenText: { fontSize: 10.5, ...FONTS.bold, color: '#059669' },
+  renewBadgeAmber: { alignSelf: 'flex-start', marginTop: 6, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: 'rgba(245,158,11,0.14)' },
+  renewBadgeAmberText: { fontSize: 10.5, ...FONTS.bold, color: '#D97706' },
+  renewBadgeRed: { alignSelf: 'flex-start', marginTop: 6, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: 'rgba(239,68,68,0.12)' },
+  renewBadgeRedText: { fontSize: 10.5, ...FONTS.bold, color: '#DC2626' },
+  renewOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', alignItems: 'center', padding: 20 },
+  renewCard: { width: '100%', maxWidth: 380, borderRadius: 20, overflow: 'hidden', shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 20, elevation: 12 },
+  renewHeader: { backgroundColor: COLORS.primary, paddingHorizontal: 18, paddingVertical: 16, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  renewTitle: { fontSize: 16, ...FONTS.extrabold, color: COLORS.white },
+  renewSub: { fontSize: 11, color: 'rgba(255,255,255,0.6)', marginTop: 2 },
+  renewClose: { width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.12)', justifyContent: 'center', alignItems: 'center' },
+  renewBody: { padding: 18 },
+  renewInfoBox: { borderRadius: 12, padding: 12, borderWidth: 1, marginBottom: 14 },
+  renewInfoRoom: { fontSize: 14, ...FONTS.bold, marginBottom: 2 },
+  renewInfoMeta: { fontSize: 12, ...FONTS.medium },
+  renewDurLabel: { fontSize: 11, ...FONTS.bold, textTransform: 'uppercase', letterSpacing: 0.7, marginBottom: 8 },
+  renewDurRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
+  renewDurBtn: { flex: 1, paddingVertical: 10, borderRadius: 10, borderWidth: 1.5, alignItems: 'center' },
+  renewDurBtnActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+  renewDurText: { fontSize: 12, ...FONTS.bold },
+  renewDurTextActive: { color: COLORS.white },
+  renewPreviewOk: { padding: 11, borderRadius: 10, backgroundColor: 'rgba(16,185,129,0.12)', marginBottom: 14 },
+  renewPreviewOkText: { fontSize: 12.5, ...FONTS.bold, color: '#059669', textAlign: 'center' },
+  renewPreviewErr: { padding: 11, borderRadius: 10, backgroundColor: 'rgba(239,68,68,0.12)', marginBottom: 14 },
+  renewPreviewErrText: { fontSize: 12.5, ...FONTS.bold, color: '#DC2626', textAlign: 'center' },
+  renewSubmitBtn: { backgroundColor: COLORS.accent, borderRadius: 14, paddingVertical: 14, alignItems: 'center' },
+  renewSubmitText: { fontSize: 14, ...FONTS.bold, color: COLORS.primary },
 })

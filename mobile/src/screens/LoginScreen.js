@@ -10,7 +10,7 @@ import { COLORS, FONTS } from '../lib/theme'
 import { useTheme } from '../lib/ThemeContext'
 import { sanitizeText, sanitizeName, sanitizeEmailPrefix, sanitizeEmail, isValidEmail, isValidUspfEmail, isValidPassword, isValidStudentId } from '../lib/validation'
 import { checkRateLimit, resetRateLimit, formatRetryAfter } from '../lib/rateLimit'
-import { digestStringAsync, CryptoDigestAlgorithm } from 'expo-crypto'
+import { sha256 } from '../lib/crypto'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Eye, EyeOff, Mail, Lock, User, ArrowRight, ChevronLeft, Check } from 'lucide-react-native'
 
@@ -219,7 +219,7 @@ export default function LoginScreen() {
     setLoading(true)
     const storedAnswer    = (recoverData.answer || '').trim()
     const inputNormalized = cleanAnswer.toLowerCase()
-    const inputHash       = await digestStringAsync(CryptoDigestAlgorithm.SHA256, inputNormalized)
+    const inputHash       = await sha256(inputNormalized)
     const isHashedStored  = /^[a-f0-9]{64}$/i.test(storedAnswer)
     const matches = isHashedStored
       ? storedAnswer.toLowerCase() === inputHash.toLowerCase()

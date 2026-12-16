@@ -1,11 +1,12 @@
 import { NavigationContainer } from '@react-navigation/native'
 import { createNativeStackNavigator } from '@react-navigation/native-stack'
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { onAuthStateChanged } from 'firebase/auth'
 import { doc, onSnapshot } from 'firebase/firestore'
 import { auth, db } from '../lib/firebase'
-import { ActivityIndicator, View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native'
+import { ActivityIndicator, Alert, Animated, Dimensions, Easing, View, Text, StyleSheet, TouchableOpacity, Pressable, Platform, Modal, ScrollView } from 'react-native'
+import { SafeAreaView } from 'react-native-safe-area-context'
 import { BlurView } from 'expo-blur'
 import { COLORS } from '../lib/theme'
 import { ThemeProvider, useTheme } from '../lib/ThemeContext'
@@ -20,110 +21,227 @@ import BookingsScreen from '../screens/BookingsScreen'
 import MailScreen from '../screens/MailScreen'
 import ProfileScreen from '../screens/ProfileScreen'
 import CyberspaceScreen from '../screens/CyberspaceScreen'
+import CalendarScreen from '../screens/CalendarScreen'
 
-// Icons
-import { Home, Calendar, ClipboardList, Mail, User, MessageSquare } from 'lucide-react-native'
+// Icons (Phosphor duotone/bold)
+import {
+  House, CalendarPlus, ClipboardText, CalendarBlank, Desktop,
+  EnvelopeSimple, BellRinging, ChatCircleText, Books, BookOpenText,
+  Question, Scales, GearSix, SquaresFour, X,
+} from 'phosphor-react-native'
 
 const Stack = createNativeStackNavigator()
 const Tab = createBottomTabNavigator()
 
-const TAB_ICONS = { Home, Reserve: Calendar, Bookings: ClipboardList, Mail }
+const TAB_ICONS = { Home: House, Reserve: CalendarPlus, Bookings: ClipboardText, Mail: EnvelopeSimple }
 
 // The 4 main tabs that live inside the pill
 const PILL_TABS = ['Home', 'Reserve', 'Bookings', 'Mail']
 
+const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window')
+const CIRCLE_DIAM = Math.ceil(Math.hypot(SCREEN_W, SCREEN_H) * 2.1)
+const MENU_BTN_SIZE = 72
+const MENU_MIN_SCALE = MENU_BTN_SIZE / CIRCLE_DIAM
+const MENU_BTN_BOTTOM = Platform.OS === 'ios' ? 28 : 20
+
 function CustomTabBar({ state, descriptors, navigation }) {
   const { theme } = useTheme()
   const { setContactOpen } = useContact()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const circleScale = useRef(new Animated.Value(MENU_MIN_SCALE)).current
+  const contentAnim = useRef(new Animated.Value(0)).current
+
+  function openMenu() {
+    circleScale.setValue(MENU_MIN_SCALE)
+    contentAnim.setValue(0)
+    setMenuOpen(true)
+    Animated.parallel([
+      Animated.timing(circleScale, {
+        toValue: 1,
+        duration: 320,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(contentAnim, {
+        toValue: 1,
+        duration: 220,
+        delay: 60,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]).start()
+  }
+
+  function closeMenu(afterClose) {
+    Animated.parallel([
+      Animated.timing(contentAnim, {
+        toValue: 0,
+        duration: 120,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.timing(circleScale, {
+        toValue: MENU_MIN_SCALE,
+        duration: 240,
+        easing: Easing.inOut(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      setMenuOpen(false)
+      afterClose?.()
+    })
+  }
 
   const pillRoutes = state.routes.filter(r => PILL_TABS.includes(r.name))
 
   const blurTint = theme.type === 'dark' ? 'dark' : 'light'
-  const blurIntensity = theme.type === 'dark' ? 65 : 85
+  const blurIntensity = theme.type === 'dark' ? 50 : 60
   const glassBorder = theme.type === 'dark' ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.85)'
+  const primaryIconColor = theme.type === 'dark' ? theme.text : COLORS.primary
+
+  const MENU_SECTIONS = [
+    {
+      title: 'Booking & Spaces',
+      items: [
+        { label: 'Home', Icon: House, color: '#262367', bg: '#EEF0FA', onPress: () => navigation.navigate('Home') },
+        { label: 'Reserve', Icon: CalendarPlus, color: '#2563EB', bg: '#DBEAFE', onPress: () => navigation.navigate('Reserve') },
+        { label: 'Bookings', Icon: ClipboardText, color: '#059669', bg: '#D1FAE5', onPress: () => navigation.navigate('Bookings') },
+        { label: 'Calendar', Icon: CalendarBlank, color: '#0284C7', bg: '#E0F2FE', onPress: () => navigation.navigate('Calendar') },
+        { label: 'Cyberspace', Icon: Desktop, color: '#7C3AED', bg: '#EDE9FE', onPress: () => navigation.navigate('Cyberspace') },
+      ],
+    },
+    {
+      title: 'Communication',
+      items: [
+        { label: 'Mail', Icon: EnvelopeSimple, color: '#EA580C', bg: '#FFEDD5', onPress: () => navigation.navigate('Mail') },
+        { label: 'Alerts', Icon: BellRinging, color: '#D97706', bg: '#FEF3C7', onPress: () => navigation.navigate('Home', { openNotifs: Date.now() }) },
+        { label: 'Contact', Icon: ChatCircleText, color: '#262367', bg: '#FEF9C3', onPress: () => setContactOpen(true) },
+      ],
+    },
+    {
+      title: 'Resources & Account',
+      items: [
+        {
+          label: 'Card Catalog',
+          Icon: Books,
+          color: '#9333EA',
+          bg: '#F3E8FF',
+          onPress: () => Alert.alert(
+            'Library Catalog Coming Soon',
+            'The Library Catalog is not available at the moment. This feature is currently under development and will be available soon.'
+          ),
+        },
+        { label: 'Guide', Icon: BookOpenText, color: '#0D9488', bg: '#CCFBF1', onPress: () => navigation.navigate('Profile', { openModal: 'guide', ts: Date.now() }) },
+        { label: 'Help', Icon: Question, color: '#4F46E5', bg: '#E0E7FF', onPress: () => navigation.navigate('Profile', { openModal: 'guide', ts: Date.now() }) },
+        { label: 'Appeal Strike', Icon: Scales, color: '#DC2626', bg: '#FEE2E2', onPress: () => navigation.navigate('Profile', { openModal: 'appeal', ts: Date.now() }) },
+        { label: 'Settings', Icon: GearSix, color: '#4B5563', bg: '#F3F4F6', onPress: () => navigation.navigate('Profile') },
+      ],
+    },
+  ]
 
   return (
-    <View style={styles.tabBarContainer}>
-      {/* ── Main pill-shaped glass nav bar ── */}
-      <View style={[styles.pillBarOuter, { borderColor: glassBorder }]}>
-        <BlurView
-          intensity={blurIntensity}
-          tint={blurTint}
-          experimentalBlurMethod="dimezis"
-          style={styles.pillBlur}
-        >
-          <View style={[
-            styles.pillBarInner,
+    <>
+      <View style={styles.tabBarContainer} pointerEvents="box-none">
+        {/* ── Single centered circular Menu button ── */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Menu"
+          onPress={openMenu}
+          style={({ pressed }) => [
+            styles.mailCircleOuter,
             {
-              backgroundColor: theme.type === 'dark'
-                ? 'rgba(15, 17, 32, 0.65)'
-                : 'rgba(255, 255, 255, 0.55)',
+              borderColor: theme.type === 'dark' ? 'rgba(255, 255, 255, 0.16)' : 'rgba(0, 0, 0, 0.06)',
+              backgroundColor: menuOpen
+                ? COLORS.accent
+                : theme.type === 'dark'
+                  ? 'rgba(22, 25, 45, 0.94)'
+                  : 'rgba(255, 255, 255, 0.94)',
+              opacity: pressed ? 0.85 : 1,
+              transform: [{ scale: pressed ? 0.96 : 1 }],
             },
-          ]}>
-            {pillRoutes.map((route) => {
-              const realIndex = state.routes.indexOf(route)
-              const focused = state.index === realIndex
-              const Icon = TAB_ICONS[route.name]
-              const activeColor = COLORS.primary
-              const inactiveColor = theme.type === 'dark' ? 'rgba(255,255,255,0.45)' : COLORS.gray400
-              const iconColor = focused ? activeColor : inactiveColor
-              const labelColor = focused ? activeColor : inactiveColor
-
-              return (
-                <TouchableOpacity
-                  key={route.key}
-                  accessibilityRole="button"
-                  accessibilityState={focused ? { selected: true } : {}}
-                  onPress={() => {
-                    const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true })
-                    if (!focused && !event.defaultPrevented) {
-                      navigation.navigate(route.name)
-                    }
-                  }}
-                  onLongPress={() => navigation.emit({ type: 'tabLongPress', target: route.key })}
-                  style={[styles.tabItem, focused && styles.tabItemActive]}
-                  activeOpacity={0.75}
-                >
-                  <Icon size={18} color={iconColor} />
-                  <Text style={[styles.tabLabel, { color: labelColor }, focused && styles.tabLabelActive]} numberOfLines={1}>
-                    {route.name}
-                  </Text>
-                </TouchableOpacity>
-              )
-            })}
+          ]}
+        >
+          <View style={styles.mailCircleInner}>
+            <SquaresFour
+              size={24}
+              color={menuOpen ? COLORS.primary : primaryIconColor}
+              weight="regular"
+            />
+            <Text style={[styles.menuCircleLabel, { color: menuOpen ? COLORS.primary : primaryIconColor }]}>
+              Menu
+            </Text>
           </View>
-        </BlurView>
+        </Pressable>
       </View>
 
-      {/* ── Separate circular glass Message button ── */}
-      <View style={[styles.mailCircleOuter, { borderColor: glassBorder }]}>
-        <BlurView
-          intensity={blurIntensity}
-          tint={blurTint}
-          experimentalBlurMethod="dimezis"
-          style={styles.mailCircleBlur}
-        >
-          <TouchableOpacity
-            accessibilityRole="button"
-            onPress={() => setContactOpen(true)}
+      {/* ── All Categories Full-Screen Menu (expands from circle button) ── */}
+      <Modal visible={menuOpen} transparent animationType="none" statusBarTranslucent onRequestClose={() => closeMenu()}>
+        <View style={styles.menuFullWrap}>
+          <Animated.View
+            pointerEvents="none"
             style={[
-              styles.mailCircleInner,
+              styles.menuCircleReveal,
               {
-                backgroundColor: theme.type === 'dark'
-                  ? 'rgba(15, 17, 32, 0.65)'
-                  : 'rgba(255, 255, 255, 0.55)',
+                backgroundColor: theme.type === 'dark' ? '#0B0D1A' : '#F8F9FD',
+                transform: [{ scale: circleScale }],
               },
             ]}
-            activeOpacity={0.75}
+          />
+          <Animated.View
+            style={[
+              styles.menuFullContent,
+              {
+                opacity: contentAnim,
+                transform: [
+                  {
+                    translateY: contentAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [12, 0],
+                    }),
+                  },
+                ],
+              },
+            ]}
           >
-            <MessageSquare
-              size={22}
-              color={theme.type === 'dark' ? theme.text : COLORS.primary}
-            />
-          </TouchableOpacity>
-        </BlurView>
-      </View>
-    </View>
+            <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+              <View style={styles.menuHeader}>
+                <Text style={[styles.menuTitle, { color: theme.text }]}>Menu</Text>
+                <TouchableOpacity onPress={() => closeMenu()} style={[styles.menuCloseBtn, { backgroundColor: theme.type === 'dark' ? 'rgba(255,255,255,0.08)' : '#EAECF4' }]} activeOpacity={0.7}>
+                  <X size={20} color={theme.textSub} weight="bold" />
+                </TouchableOpacity>
+              </View>
+
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.menuScrollBody}>
+                {MENU_SECTIONS.map((section) => (
+                  <View key={section.title} style={styles.menuSection}>
+                    <Text style={[styles.menuSectionTitle, { color: theme.textSub }]}>
+                      {section.title}
+                    </Text>
+                    <View style={styles.menuGrid}>
+                      {section.items.map(({ label, Icon, color, bg, onPress }) => (
+                        <TouchableOpacity
+                          key={label}
+                          style={styles.menuGridItem}
+                          activeOpacity={0.75}
+                          onPress={() => closeMenu(onPress)}
+                        >
+                          <View style={[styles.menuIconTile, { backgroundColor: theme.type === 'dark' ? 'rgba(255,255,255,0.08)' : bg }]}>
+                            <Icon size={24} color={theme.type === 'dark' ? COLORS.accent : color} weight="duotone" />
+                          </View>
+                          <Text style={[styles.menuItemLabel, { color: theme.text }]} numberOfLines={1}>
+                            {label}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </View>
+                ))}
+              </ScrollView>
+            </SafeAreaView>
+          </Animated.View>
+        </View>
+      </Modal>
+    </>
   )
 }
 
@@ -133,11 +251,11 @@ function TabNavigator({ profile }) {
       tabBar={(props) => <CustomTabBar {...props} />}
       screenOptions={{ headerShown: false }}
     >
-      <Tab.Screen name="Home" children={() => <HomeScreen profile={profile} />} />
+      <Tab.Screen name="Home" children={({ route }) => <HomeScreen profile={profile} route={route} />} />
       <Tab.Screen name="Reserve" children={({ route }) => <ReserveScreen profile={profile} route={route} />} />
       <Tab.Screen name="Bookings" children={() => <BookingsScreen profile={profile} />} />
       <Tab.Screen name="Mail" children={() => <MailScreen profile={profile} />} />
-      <Tab.Screen name="Profile" children={() => <ProfileScreen profile={profile} />} />
+      <Tab.Screen name="Profile" children={({ route }) => <ProfileScreen profile={profile} route={route} />} />
     </Tab.Navigator>
   )
 }
@@ -185,6 +303,7 @@ export default function Navigation() {
               <>
                 <Stack.Screen name="Main" children={() => <TabNavigator profile={profile} />} />
                 <Stack.Screen name="Cyberspace" component={CyberspaceScreen} />
+                <Stack.Screen name="Calendar" component={CalendarScreen} />
               </>
             )}
           </Stack.Navigator>
@@ -202,7 +321,7 @@ const styles = StyleSheet.create({
     bottom: Platform.OS === 'ios' ? 24 : 16,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
+    justifyContent: 'center',
   },
 
   // ── Pill bar (glass) ──
@@ -255,14 +374,13 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
 
-  // ── Message circle (glass) ──
+  // ── Menu circle (glass, GoTyme-style) ──
   mailCircleOuter: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
     borderWidth: 1.5,
     overflow: 'hidden',
-    marginLeft: 10,
     // Shadow
     shadowColor: '#000',
     shadowOpacity: 0.15,
@@ -272,12 +390,87 @@ const styles = StyleSheet.create({
   },
   mailCircleBlur: {
     flex: 1,
-    borderRadius: 27,
+    borderRadius: 36,
     overflow: 'hidden',
   },
   mailCircleInner: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  menuCircleLabel: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    marginTop: 3,
+  },
+  menuFullWrap: {
+    flex: 1,
+    overflow: 'hidden',
+  },
+  menuCircleReveal: {
+    position: 'absolute',
+    width: CIRCLE_DIAM,
+    height: CIRCLE_DIAM,
+    borderRadius: CIRCLE_DIAM / 2,
+    left: SCREEN_W / 2 - CIRCLE_DIAM / 2,
+    bottom: MENU_BTN_BOTTOM + MENU_BTN_SIZE / 2 - CIRCLE_DIAM / 2,
+  },
+  menuFullContent: {
+    flex: 1,
+    paddingHorizontal: 20,
+  },
+  menuScrollBody: {
+    paddingTop: 8,
+    paddingBottom: 32,
+  },
+  menuHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 12,
+    marginBottom: 22,
+  },
+  menuTitle: {
+    fontSize: 22,
+    fontWeight: '800',
+  },
+  menuCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  menuSection: {
+    marginBottom: 14,
+  },
+  menuSectionTitle: {
+    fontSize: 11,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+    marginBottom: 12,
+    paddingHorizontal: 4,
+  },
+  menuGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  menuGridItem: {
+    width: '25%',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  menuIconTile: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  menuItemLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
   },
 })

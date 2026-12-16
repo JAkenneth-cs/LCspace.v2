@@ -2628,16 +2628,23 @@ function Overview({ firstName, profile, bookings, todayBooking, setView, today, 
           {weekDays.map(d => {
             const isSelected = d.iso === selectedDayISO
             const isToday = d.iso === today
+            const isPast = d.iso < today
             return (
               <button
                 key={d.iso}
-                onClick={() => setSelectedDayISO(d.iso)}
-                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 flex-shrink-0 whitespace-nowrap ${
-                  isSelected
-                    ? 'bg-[#262367] text-white shadow-md shadow-[#262367]/20 scale-[1.02]'
-                    : isDark
-                      ? 'bg-white/10 text-white/70 hover:bg-white/15'
-                      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                disabled={isPast}
+                onClick={() => !isPast && setSelectedDayISO(d.iso)}
+                title={isPast ? 'Past date' : d.dateStr}
+                className={`px-4 sm:px-5 py-2 rounded-full text-xs font-bold transition-all flex items-center gap-2 flex-shrink-0 whitespace-nowrap ${
+                  isPast
+                    ? isDark
+                      ? 'bg-white/5 text-white/25 cursor-not-allowed'
+                      : 'bg-gray-100/70 text-gray-300 cursor-not-allowed'
+                    : isSelected
+                      ? 'bg-[#262367] text-white shadow-md shadow-[#262367]/20 scale-[1.02]'
+                      : isDark
+                        ? 'bg-white/10 text-white/70 hover:bg-white/15'
+                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                 }`}
               >
                 <span>{d.fullDay}</span>
@@ -2654,22 +2661,28 @@ function Overview({ firstName, profile, bookings, todayBooking, setView, today, 
             const roomBookings = getActiveBookingsForRoomDate(allBookings, room.id, selectedDayISO)
             const freeWindows = getRoomFreeIntervals(roomBookings)
             const isTodaySelected = selectedDayISO === today
+            const isPastDay = selectedDayISO < today
             const nowMins = new Date().getHours() * 60 + new Date().getMinutes()
-            const inUseNow = isTodaySelected && roomBookings.some(b => b._range && nowMins >= b._range.startMin && nowMins < b._range.endMin)
+            const isClosedToday = isTodaySelected && nowMins >= OPERATING_END_MIN
+            const isDayClosed = isPastDay || isClosedToday
+            const inUseNow = isTodaySelected && !isClosedToday && roomBookings.some(b => b._range && nowMins >= b._range.startMin && nowMins < b._range.endMin)
             const isFull = freeWindows.length === 0
             const selectedDayLabel = isTodaySelected
               ? "Today's Schedule"
               : `${weekDays.find(w => w.iso === selectedDayISO)?.shortDay || ''}'s Schedule`
 
-            // Combine reserved + open intervals chronologically for a clean timeline list
             const timeline = [
               ...roomBookings.map(b => ({ startMin: b._range.startMin, label: b.time, type: 'booked' })),
               ...freeWindows.map(fw => ({ startMin: fw.startMin, label: fw.label, type: 'open' })),
             ].sort((a, b) => a.startMin - b.startMin)
 
             return (
-              <div key={room.id} onClick={() => setView('reserve')}
-                className={`rounded-2xl border p-4 hover:shadow-md transition-all group cursor-pointer flex flex-col justify-between ${isDark ? 'bg-white/5 border-white/10 hover:border-white/20' : 'bg-white border-gray-100 hover:border-[#262367]/25'}`}>
+              <div key={room.id} onClick={() => !isDayClosed && setView('reserve')}
+                className={`rounded-2xl border p-4 transition-all group flex flex-col justify-between ${
+                  isDayClosed
+                    ? isDark ? 'bg-white/[0.03] border-white/10 opacity-75' : 'bg-gray-50/70 border-gray-100 opacity-80'
+                    : `hover:shadow-md cursor-pointer ${isDark ? 'bg-white/5 border-white/10 hover:border-white/20' : 'bg-white border-gray-100 hover:border-[#262367]/25'}`
+                }`}>
                 <div>
                   <div className="flex items-start justify-between gap-2 mb-3">
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -2682,14 +2695,16 @@ function Overview({ firstName, profile, bookings, todayBooking, setView, today, 
                       </div>
                     </div>
                     <span className={`inline-flex items-center gap-1 text-[10px] font-semibold flex-shrink-0 ${
-                      inUseNow
-                        ? 'text-red-500'
-                        : isFull
-                          ? 'text-amber-600'
-                          : isDark ? 'text-emerald-400' : 'text-emerald-600'
+                      isDayClosed
+                        ? isDark ? 'text-white/40' : 'text-gray-400'
+                        : inUseNow
+                          ? 'text-red-500'
+                          : isFull
+                            ? 'text-amber-600'
+                            : isDark ? 'text-emerald-400' : 'text-emerald-600'
                     }`}>
-                      <span className={`w-1.5 h-1.5 rounded-full ${inUseNow ? 'bg-red-500' : isFull ? 'bg-amber-500' : 'bg-emerald-500'}`} />
-                      {inUseNow ? 'In Use' : isFull ? 'Full' : 'Open'}
+                      <span className={`w-1.5 h-1.5 rounded-full ${isDayClosed ? 'bg-gray-400' : inUseNow ? 'bg-red-500' : isFull ? 'bg-amber-500' : 'bg-emerald-500'}`} />
+                      {isDayClosed ? 'Closed' : inUseNow ? 'In Use' : isFull ? 'Full' : 'Open'}
                     </span>
                   </div>
 
@@ -2713,13 +2728,19 @@ function Overview({ firstName, profile, bookings, todayBooking, setView, today, 
                   </div>
                 </div>
 
-                <button onClick={e => { e.stopPropagation(); setView('reserve') }}
+                <button
+                  disabled={isDayClosed}
+                  onClick={e => { e.stopPropagation(); if (!isDayClosed) setView('reserve') }}
                   className={`mt-3 w-full text-xs font-semibold border rounded-xl py-2 transition-all ${
-                    isDark
-                      ? 'text-white/80 border-white/15 hover:bg-white/10 hover:text-white'
-                      : 'text-[#262367] border-gray-200 hover:bg-[#262367] hover:text-white hover:border-[#262367]'
+                    isDayClosed
+                      ? isDark
+                        ? 'text-white/30 border-white/10 cursor-not-allowed'
+                        : 'text-gray-400 border-gray-100 bg-gray-50 cursor-not-allowed'
+                      : isDark
+                        ? 'text-white/80 border-white/15 hover:bg-white/10 hover:text-white'
+                        : 'text-[#262367] border-gray-200 hover:bg-[#262367] hover:text-white hover:border-[#262367]'
                   }`}>
-                  Reserve
+                  {isDayClosed ? 'Closed' : 'Reserve'}
                 </button>
               </div>
             )
@@ -2769,6 +2790,26 @@ function Reserve({
     [allBookings, selectedRoom, selectedDate]
   )
   const roomFreeIntervals = useMemo(() => getRoomFreeIntervals(roomDayBookings), [roomDayBookings])
+
+  // After a successful submission, advance the time inputs to the next available window
+  // so the user's own newly created reservation isn't immediately flagged as a conflict.
+  useEffect(() => {
+    if (message?.type !== 'success' || timeValidation.valid) return
+    const todayIso = localISO(new Date())
+    const nowMins = new Date().getHours() * 60 + new Date().getMinutes()
+    const candidates = roomFreeIntervals
+      .map(iv => {
+        const effectiveStart = selectedDate === todayIso ? Math.max(iv.startMin, nowMins) : iv.startMin
+        return { startMin: effectiveStart, endMin: iv.endMin }
+      })
+      .filter(iv => iv.endMin - iv.startMin >= 30)
+
+    if (candidates.length === 0) return
+    const nextIv = candidates.find(iv => startMin !== null && iv.startMin >= startMin) || candidates[0]
+    const nextEnd = Math.min(nextIv.startMin + MAX_BOOKING_MINS, nextIv.endMin)
+    setStartTime24(minutesToTime24(nextIv.startMin))
+    setEndTime24(minutesToTime24(nextEnd))
+  }, [message, roomFreeIntervals, timeValidation.valid, selectedDate, startMin])
 
   function advance(n) { setStep(s => Math.max(s, n)) }
 
@@ -3023,12 +3064,12 @@ function Reserve({
                     Available: <strong>{timeValidation.formattedTime}</strong> ({formatDurationLabel(timeValidation.durationMins)})
                   </span>
                 </div>
-              ) : (
+              ) : message?.type !== 'success' ? (
                 <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-red-600 text-xs font-semibold">
                   <AlertCircle size={14} className="flex-shrink-0" />
                   <span>{timeValidation.error}</span>
                 </div>
-              )}
+              ) : null}
 
               {/* Existing reservations & open windows for this room & date */}
               <div className="pt-2 border-t border-gray-100 grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -3116,7 +3157,7 @@ function Reserve({
               {[
                 { label: 'Date', value: selectedDate ? new Date(selectedDate + 'T00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—' },
                 { label: 'Time', value: selectedTime || '—' },
-                { label: 'Duration', value: timeValidation.valid ? formatDurationLabel(timeValidation.durationMins) : 'Invalid' },
+                { label: 'Duration', value: startMin !== null && endMin !== null && endMin > startMin ? formatDurationLabel(endMin - startMin) : '—' },
                 { label: 'Purpose', value: purpose || '—' },
                 { label: 'Group Size', value: groupSize },
               ].map(({ label, value }) => (

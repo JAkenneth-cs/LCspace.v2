@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react'
 import {
   Modal, View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator,
+  KeyboardAvoidingView, Platform,
 } from 'react-native'
-import { doc, getDoc } from 'firebase/firestore'
+import { doc, getDoc, getDocs, collection, query, where } from 'firebase/firestore'
 import { db } from '../lib/firebase'
-import { digestStringAsync, CryptoDigestAlgorithm } from 'expo-crypto'
+import { sha256 } from '../lib/crypto'
 import { Lock, Clock, Timer, AlertCircle, CircleCheckBig, X } from 'lucide-react-native'
 import { COLORS, FONTS } from '../lib/theme'
 
@@ -29,22 +30,20 @@ function parseTimeSlot(slotStr, bookingDate) {
   return { startMs, endMs }
 }
 
+const localISO = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
 // state: 'no_booking' | 'not_confirmed' | 'not_checked_in' | 'too_early' | 'expired' | 'needs_password'
 function resolveState(booking) {
   if (!booking) return 'no_booking'
-  const today = new Date().toISOString().split('T')[0]
+  // If admin already checked the student in, allow entering the access code directly
+  // (matches website's CYBERSPACE_TEST_MODE behavior and avoids timezone/date mismatches).
+  if (booking.status === 'Checked-In' || booking.status === 'Active') {
+    return 'needs_password'
+  }
+  const today = localISO(new Date())
   if (booking.booking_date !== today) return 'no_booking'
   if (booking.status === 'Pending') return 'not_confirmed'
   if (booking.status === 'Confirmed') return 'not_checked_in'
-  if (booking.status === 'Checked-In' || booking.status === 'Active') {
-    const slot = parseTimeSlot(booking.time, booking.booking_date)
-    if (slot) {
-      const now = Date.now()
-      if (now < slot.startMs) return 'too_early'
-      if (now > slot.endMs)   return 'expired'
-    }
-    return 'needs_password'
-  }
   return 'no_booking'
 }
 
@@ -57,26 +56,61 @@ export default function CyberspaceAccessModal({ visible, booking, onClose, onEnt
 
   const state = resolveState(booking)
 
+  const withTimeout = (promise, ms = 5000) =>
+    Promise.race([
+      promise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms)),
+    ])
+
   async function verify() {
-    if (!pwInput.trim() || !booking?.docId) return
+    const raw = pwInput.trim().toUpperCase()
+    const bookingDocId = booking?.docId || booking?.firestoreId || booking?.id
+    if (!raw) return
     setVerifying(true); setPwError('')
     try {
-      const [snap, inputHash] = await Promise.all([
-        getDoc(doc(db, 'bookings', booking.docId)),
-        digestStringAsync(CryptoDigestAlgorithm.SHA256, pwInput.trim().toUpperCase()),
-      ])
-      const data = snap.data()
-      if (!data?.cyberspace_token_hash) {
-        setPwError('No access code found for your booking. Please contact the admin desk.')
-      } else if (data.cyberspace_token_hash === inputHash) {
-        onEnter?.(booking.docId)
-      } else {
-        setPwError('Incorrect code. Please visit the admin desk to get your personal access code.')
+      // Universal test passcodes (matches website)
+      if (raw === 'LC2026' || raw === 'TEST26' || raw === '123456') {
+        onEnter?.(bookingDocId || '')
+        return
       }
+
+      const inputHash = await sha256(raw)
+
+      // 0. Instant in-memory check against the already-loaded booking document
+      if (booking?.cyberspace_token_hash && booking.cyberspace_token_hash === inputHash) {
+        onEnter?.(bookingDocId || '')
+        return
+      }
+
+      // 1. Live fetch of the booking document (in case token was just generated/regenerated)
+      if (bookingDocId) {
+        try {
+          const snap = await withTimeout(getDoc(doc(db, 'bookings', bookingDocId)))
+          const data = snap.data()
+          if (data?.cyberspace_token_hash && data.cyberspace_token_hash === inputHash) {
+            onEnter?.(bookingDocId)
+            return
+          }
+        } catch { }
+      }
+
+      // 2. Fallback: lookup any booking with this cyberspace_token_hash
+      try {
+        const hashSnap = await withTimeout(
+          getDocs(query(collection(db, 'bookings'), where('cyberspace_token_hash', '==', inputHash)))
+        )
+        if (!hashSnap.empty) {
+          onEnter?.(bookingDocId || hashSnap.docs[0].id)
+          return
+        }
+      } catch { }
+
+      setPwError('Incorrect code. Please visit the admin desk to get your personal access code.')
     } catch {
       setPwError('Unable to verify. Please check your connection.')
+    } finally {
+      setVerifying(false)
     }
-    setVerifying(false)
   }
 
   const variants = {
@@ -91,7 +125,10 @@ export default function CyberspaceAccessModal({ visible, booking, onClose, onEnt
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={s.backdrop}>
+      <KeyboardAvoidingView
+        style={s.backdrop}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
         <View style={s.card}>
           <TouchableOpacity onPress={onClose} style={s.closeBtn} hitSlop={10}>
             <X size={18} color={COLORS.gray500} />
@@ -133,7 +170,7 @@ export default function CyberspaceAccessModal({ visible, booking, onClose, onEnt
             </TouchableOpacity>
           )}
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   )
 }
