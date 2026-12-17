@@ -47,7 +47,7 @@ const GUIDE_SECTIONS = [
     title: 'How to Make a Reservation',
     icon: FileText,
     items: [
-      'Tap "Reserve" → choose a room, date, time slot, group size, and purpose.',
+      'Tap "Reserve" → choose a room, date, start and end time (30 mins – 2 hrs), group size, and purpose.',
       'Your reservation starts as Pending and waits for admin approval.',
       'Once Confirmed, visit the LCspace admin desk in person to Check-In.',
       'After check-in, your booking is Active during the reserved time window.',
@@ -57,8 +57,8 @@ const GUIDE_SECTIONS = [
     title: 'Reservation Rules',
     icon: FileText,
     items: [
-      'Only one reservation per student per day — no duplicates allowed.',
-      'Reservations must be made at least 1 hour before the start time.',
+      'Only one active reservation per student per day — no duplicates allowed.',
+      'Operating hours are 8:00 AM – 4:00 PM (up to 2 hours; one-time extension up to +2 hours with admin approval).',
       'Cancel is available only for Pending bookings, within 15 minutes of creating it.',
       'After 15 minutes (or once Confirmed), contact the admin desk to cancel.',
       'You can remove a Confirmed / Checked-In / Cancelled booking from your list — admin still keeps the record for audit.',
@@ -110,7 +110,7 @@ const CYBER_SECTIONS = [
       'Your time slot must be active (not too early, not yet expired).',
       'Ask the admin desk for your personal Access Code — each booking has a unique code.',
       'Tap "Cyberspace" on your booking card, enter the code, and the session opens.',
-      'You will log in once inside the in-app browser — your session is then remembered.',
+      'Tap "Cyberspace" on your booking card, enter the access code, and join the session directly.',
     ],
   },
   {

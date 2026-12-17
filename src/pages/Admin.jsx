@@ -187,7 +187,7 @@ export default function Admin() {
     const tick = () => {
       const now = Date.now()
       bookings.forEach(b => {
-        if (b.status !== 'Confirmed' && b.status !== 'Checked-In' && b.status !== 'Active') return
+        if (b.status !== 'Checked-In' && b.status !== 'Active') return
         const slot = parseSlot(b.time, b.booking_date)
         if (slot && now > slot.endMs && b.firestoreId) {
           updateDoc(doc(db, 'bookings', b.firestoreId), {
@@ -689,7 +689,7 @@ function CommandCenter({ stats, bookings, updateStatus, deleteBooking, markNoSho
       let token = ''
       for (let i = 0; i < 6; i++) token += chars[Math.floor(Math.random() * chars.length)]
       const hash = await sha256(token)
-      const todayStr = new Date().toISOString().slice(0, 10)
+      const todayStr = localISO(new Date())
       await Promise.all([
         updateDoc(doc(db, 'bookings', booking.firestoreId), {
           status: 'Confirmed',
@@ -3034,7 +3034,7 @@ function CheckInDesk({ bookings, updateStatus, markNoShow }) {
   const [search, setSearch] = useState('')
   const [confirming, setConfirming] = useState(null)
 
-  const todayStr = new Date().toISOString().split('T')[0]
+  const todayStr = localISO(new Date())
   const shortToday = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
   const dateLabel = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
 
@@ -3888,9 +3888,8 @@ function AccountSettings({ profile, setProfile }) {
     if (!curPw.trim())       { setPwMsg({ type: 'err', text: 'Current password is required to confirm your identity.' }); return }
     setPwSaving(true)
     try {
-      const { getAuth, reauthenticateWithCredential, EmailAuthProvider, updatePassword } = await import('firebase/auth')
-      const authInst = getAuth()
-      const user = authInst.currentUser
+      const { reauthenticateWithCredential, EmailAuthProvider, updatePassword } = await import('firebase/auth')
+      const user = auth.currentUser
       if (!user) throw new Error('Not authenticated. Please sign out and sign in again.')
       const credential = EmailAuthProvider.credential(user.email, curPw)
       await reauthenticateWithCredential(user, credential)
@@ -3898,7 +3897,7 @@ function AccountSettings({ profile, setProfile }) {
       setPwMsg({ type: 'ok', text: 'Password updated successfully.' })
       setCurPw(''); setNewPw(''); setConfPw('')
     } catch (err) {
-      const msg = err.code === 'auth/wrong-password' ? 'Incorrect current password.'
+      const msg = (err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') ? 'Incorrect current password.'
         : err.code === 'auth/too-many-requests' ? 'Too many attempts. Try again later.'
         : err.message || 'Password change failed.'
       setPwMsg({ type: 'err', text: msg })
@@ -3909,10 +3908,9 @@ function AccountSettings({ profile, setProfile }) {
 
   async function handleSignOutAll() {
     try {
-      const { getAuth } = await import('firebase/auth')
-      await getAuth().signOut()
+      await signOut(auth)
       sessionStorage.removeItem('admin_user')
-      window.location.reload()
+      window.location.href = '/admin-login'
     } catch (err) {
       alert('Sign out failed: ' + err.message)
     }
@@ -4167,8 +4165,8 @@ function AdminMail({ setAlertConfig }) {
         subject: sanitizeText(subject),
         message: sanitizeText(content),
         direction: recipientType === 'all' ? 'to_all' : 'to_student',
-        recipient_id: recipientType === 'all' ? 'all' : selectedStudent.student_id,
-        recipient_uid: recipientType === 'all' ? null : selectedStudent.uid,
+        recipient_id: recipientType === 'all' ? 'all' : (selectedStudent.student_id || selectedStudent.uid || ''),
+        recipient_uid: recipientType === 'all' ? null : (selectedStudent.uid || null),
         recipient_name: recipientType === 'all' ? null : (selectedStudent.name || null),
         recipient_student_id: recipientType === 'all' ? null : (selectedStudent.student_id || null),
         created_at: serverTimestamp()
@@ -4327,13 +4325,14 @@ function AdminMail({ setAlertConfig }) {
                         onClick={() => {
                           const student = students.find(s => s.uid === selected.sender_uid) || {
                             uid: selected.sender_uid,
-                            name: selected.sender_name,
-                            student_id: selected.sender_student_id,
+                            name: selected.sender_name || 'Student',
+                            student_id: selected.sender_student_id || selected.sender_uid,
                           }
+                          const baseSubj = String(selected.subject || 'Message')
                           setRecipientType('student')
                           setSelectedStudent(student)
-                          setStudentSearch(`${student.name} (${student.student_id})`)
-                          setSubject(selected.subject?.startsWith('Re:') ? selected.subject : `Re: ${selected.subject || ''}`)
+                          setStudentSearch(`${student.name || 'Student'}${student.student_id ? ` (${student.student_id})` : ''}`)
+                          setSubject(baseSubj.startsWith('Re:') ? baseSubj : `Re: ${baseSubj}`)
                           setContent('')
                           setSelected(null)
                           window.scrollTo({ top: 0, behavior: 'smooth' })

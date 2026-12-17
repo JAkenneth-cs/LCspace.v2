@@ -10,6 +10,7 @@ import { COLORS, FONTS } from '../lib/theme'
 import { useTheme } from '../lib/ThemeContext'
 import { sanitizeText, sanitizeName, sanitizeEmailPrefix, sanitizeEmail, isValidEmail, isValidPassword, isValidStudentId } from '../lib/validation'
 import { checkRateLimit, resetRateLimit, formatRetryAfter } from '../lib/rateLimit'
+import { setRegistrationInProgress } from '../lib/authFlow'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Eye, EyeOff, Mail, Lock, User, ArrowRight, ChevronLeft, Check } from 'lucide-react-native'
 
@@ -112,6 +113,7 @@ export default function LoginScreen() {
     }
 
     setLoading(true)
+    setRegistrationInProgress(true)
     const email = `${prefix}@uspf.edu.ph`
     try {
       const cred = await createUserWithEmailAndPassword(auth, email, regPass)
@@ -141,6 +143,8 @@ export default function LoginScreen() {
     } catch (e) {
       if (e.code === 'auth/email-already-in-use') setError('This email is already registered.')
       else setError('Registration failed. Please try again.')
+    } finally {
+      setRegistrationInProgress(false)
     }
     setLoading(false)
   }

@@ -79,8 +79,13 @@ export default function BookingsScreen() {
   const [cyberspaceBooking, setCyberspaceBooking] = useState(null)
   const [renewModal, setRenewModal] = useState(null) // { booking, addMins, roomBookings, submitting }
   const receiptRef = useRef()
+  const isBookingBlocked = profile?.status === 'SUSPENDED' || (profile?.strike_count ?? 0) >= 3
 
   async function openRenewModal(b) {
+    if (isBookingBlocked) {
+      showAlert('Account Restricted', 'Suspended or 3-strike accounts cannot request a reservation extension.')
+      return
+    }
     setRenewModal({ booking: b, addMins: 60, roomBookings: [], submitting: false })
     try {
       const snap = await getDocs(query(
@@ -119,6 +124,10 @@ export default function BookingsScreen() {
 
   async function submitRenewal() {
     if (!renewModal) return
+    if (isBookingBlocked) {
+      showAlert('Account Restricted', 'Suspended or 3-strike accounts cannot request a reservation extension.')
+      return
+    }
     const { booking, addMins, roomBookings } = renewModal
     const check = validateRenewal(booking, addMins, roomBookings)
     if (!check.valid) {
@@ -179,12 +188,15 @@ export default function BookingsScreen() {
     return d
   }
 
-  // Cancel: only Pending, and booking start is > 15 min away
+  // Cancel: only Pending, within 15 minutes of creating the booking
   function canCancelBooking(b) {
     if (b.status !== 'Pending') return false
-    const start = bookingStartDate(b)
-    if (!start) return false
-    return start - new Date() > 15 * 60 * 1000
+    if (!b.created_at) return true // pending serverTimestamp on newly submitted booking
+    const createdMs = b.created_at?.seconds
+      ? b.created_at.seconds * 1000
+      : new Date(b.created_at).getTime()
+    if (Number.isNaN(createdMs)) return true
+    return Date.now() - createdMs < 15 * 60 * 1000
   }
 
   // Delete: only non-Pending (Confirmed, Checked-In, Cancelled)
@@ -403,7 +415,7 @@ export default function BookingsScreen() {
                   <View style={[s.cardFooter, { borderTopColor: theme.cardBorder }]}>
                     <Text style={[s.bookingId, { color: theme.textMuted }]}>#{displayId}</Text>
                     <View style={s.cardActions}>
-                      {['Confirmed', 'Checked-In', 'Active'].includes(b.status) && !b.renewed && b.renewal_status !== 'Pending' && (
+                      {['Confirmed', 'Checked-In', 'Active'].includes(b.status) && !b.renewed && b.renewal_status !== 'Pending' && !isBookingBlocked && (
                         <TouchableOpacity onPress={() => openRenewModal(b)} style={s.renewBtn}>
                           <RefreshCw size={12} color="#B45309" />
                           <Text style={s.renewBtnText}>Extend</Text>

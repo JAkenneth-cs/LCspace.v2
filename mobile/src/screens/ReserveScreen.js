@@ -157,6 +157,7 @@ export default function ReserveScreen({ profile, route }) {
   const [previewVisible, setPreviewVisible] = useState(false)
   const [roomDayBookings, setRoomDayBookings] = useState([])
   const ticketRef = useRef()
+  const isBookingBlocked = profile?.status === 'SUSPENDED' || (profile?.strike_count ?? 0) >= 3
 
   function validateOpenTime(sMin, eMin, dateStr, dayBookings) {
     if (!dateStr) return { valid: false, error: 'Select a date first.' }
@@ -242,6 +243,10 @@ export default function ReserveScreen({ profile, route }) {
   })
 
   async function handleSubmit() {
+    if (isBookingBlocked) {
+      showAlert('Booking Restricted', 'Your account is suspended or has 3+ strikes and cannot create reservations.')
+      return
+    }
     const cleanPurpose = sanitizeText(purpose)
     if (!cleanPurpose || cleanPurpose.length < 5) {
       showAlert('Missing', 'Please describe the purpose of your reservation (min 5 characters).')
@@ -421,7 +426,7 @@ export default function ReserveScreen({ profile, route }) {
     </SafeAreaView>
   )
 
-  const canNext = !(
+  const canNext = !isBookingBlocked && !(
     (step === 0 && !room) ||
     (step === 1 && !date) ||
     (step === 2 && !timeValidation.valid) ||
@@ -465,6 +470,15 @@ export default function ReserveScreen({ profile, route }) {
         </View>
 
         <ScrollView style={[s.scroll, { backgroundColor: theme.bg }]} contentContainerStyle={s.body} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+
+          {isBookingBlocked && (
+            <View style={{ backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', borderRadius: 14, padding: 14, marginBottom: 14 }}>
+              <Text style={{ fontSize: 13, ...FONTS.bold, color: '#991B1B', marginBottom: 2 }}>Booking Restricted</Text>
+              <Text style={{ fontSize: 12, color: '#B91C1C', lineHeight: 17 }}>
+                Your account is suspended or has reached 3 strikes. Appeal your strikes from the Profile tab or contact the admin desk.
+              </Text>
+            </View>
+          )}
 
           {/* Step 0 — Room */}
           {step === 0 && (
@@ -756,7 +770,7 @@ export default function ReserveScreen({ profile, route }) {
               <ChevronRight size={16} color={COLORS.primary} />
             </TouchableOpacity>
           ) : (
-            <TouchableOpacity onPress={handleSubmit} style={s.submitBtn} disabled={submitting} activeOpacity={0.85}>
+            <TouchableOpacity onPress={handleSubmit} style={[s.submitBtn, isBookingBlocked && s.nextBtnDisabled]} disabled={submitting || isBookingBlocked} activeOpacity={0.85}>
               {submitting
                 ? <><ActivityIndicator color={COLORS.primary} /><Text style={[s.nextBtnText, { marginLeft: 8 }]}>Submitting…</Text></>
                 : <Text style={s.nextBtnText}>Submit Booking</Text>

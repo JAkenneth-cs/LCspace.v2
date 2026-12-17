@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { View, Text, ScrollView, StyleSheet, TouchableOpacity, TextInput, Alert, ActivityIndicator, Modal, StatusBar, KeyboardAvoidingView, Platform } from 'react-native'
 import { collection, query, where, onSnapshot, orderBy, addDoc, serverTimestamp, doc, deleteDoc, updateDoc } from 'firebase/firestore'
+import AsyncStorage from '@react-native-async-storage/async-storage'
 import { auth, db } from '../lib/firebase'
 import { COLORS, FONTS } from '../lib/theme'
 import { useTheme } from '../lib/ThemeContext'
@@ -24,6 +25,29 @@ export default function MailScreen({ profile }) {
   const [body, setBody] = useState('')
   const [sending, setSending] = useState(false)
   const [expandedId, setExpandedId] = useState(null)
+  const [readBroadcastIds, setReadBroadcastIds] = useState([])
+
+  useEffect(() => {
+    const uid = auth.currentUser?.uid
+    if (!uid) return
+    AsyncStorage.getItem(`lcspace_read_broadcasts_${uid}`)
+      .then(raw => {
+        const parsed = raw ? JSON.parse(raw) : []
+        if (Array.isArray(parsed)) setReadBroadcastIds(parsed)
+      })
+      .catch(() => { })
+  }, [])
+
+  function markBroadcastRead(id) {
+    const uid = auth.currentUser?.uid
+    if (!uid || !id) return
+    setReadBroadcastIds(prev => {
+      if (prev.includes(id)) return prev
+      const next = [...prev, id]
+      AsyncStorage.setItem(`lcspace_read_broadcasts_${uid}`, JSON.stringify(next)).catch(() => { })
+      return next
+    })
+  }
 
   // Inbox: messages addressed to me (direct uid match OR broadcasts)
   useEffect(() => {
@@ -186,6 +210,7 @@ export default function MailScreen({ profile }) {
           ) : messages.map(m => {
             const isSent = tab === 'sent'
             const isExpanded = expandedId === m.id
+            const isUnread = !isSent && (m.recipient_id === 'all' ? !readBroadcastIds.includes(m.id) : !m.read)
             const displayName = isSent ? 'To: Admin' : (m.sender_name || 'Admin')
             const bg = senderColor(displayName)
             return (
@@ -193,7 +218,17 @@ export default function MailScreen({ profile }) {
                 {/* Header row — tap to expand/collapse */}
                 <TouchableOpacity
                   style={s.cardRow}
-                  onPress={() => setExpandedId(isExpanded ? null : m.id)}
+                  onPress={() => {
+                    const opening = !isExpanded
+                    setExpandedId(opening ? m.id : null)
+                    if (opening && !isSent) {
+                      if (m.recipient_id === 'all') {
+                        markBroadcastRead(m.id)
+                      } else if (!m.read && m.recipient_uid === auth.currentUser?.uid) {
+                        updateDoc(doc(db, 'admin_messages', m.id), { read: true, read_at: serverTimestamp() }).catch(() => { })
+                      }
+                    }
+                  }}
                   activeOpacity={0.75}
                 >
                   <View style={[s.senderAvatar, { backgroundColor: bg }]}>
@@ -201,10 +236,13 @@ export default function MailScreen({ profile }) {
                   </View>
                   <View style={s.cardContent}>
                     <View style={s.cardTop}>
-                      <Text style={[s.senderName, { color: theme.text }]} numberOfLines={1}>{displayName}</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 8 }}>
+                        {isUnread && <View style={s.unreadDot} />}
+                        <Text style={[s.senderName, { color: theme.text }, isUnread && FONTS.extrabold]} numberOfLines={1}>{displayName}</Text>
+                      </View>
                       <Text style={s.cardDate}>{fmtDate(m.created_at)}</Text>
                     </View>
-                    <Text style={[s.cardSubject, { color: theme.text }]} numberOfLines={1}>{m.subject}</Text>
+                    <Text style={[s.cardSubject, { color: theme.text }, isUnread && FONTS.bold]} numberOfLines={1}>{m.subject}</Text>
                     {!isExpanded && (
                       <Text style={s.cardPreview} numberOfLines={1}>{m.message}</Text>
                     )}
@@ -328,6 +366,7 @@ const s = StyleSheet.create({
   senderInitials: { fontSize: 15, ...FONTS.extrabold, color: COLORS.primary },
   cardContent: { flex: 1 },
   cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 3 },
+  unreadDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: COLORS.primary, marginRight: 6 },
   senderName: { fontSize: 13, ...FONTS.bold, color: COLORS.gray900 },
   cardDate: { fontSize: 11, color: COLORS.gray400 },
   cardSubject: { fontSize: 13, ...FONTS.semibold, color: COLORS.gray700, marginBottom: 2 },

@@ -2,9 +2,10 @@ import { NavigationContainer } from '@react-navigation/native'
 import { createNativeStackNavigator } from '@react-navigation/native-stack'
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { useEffect, useRef, useState } from 'react'
-import { onAuthStateChanged } from 'firebase/auth'
+import { onAuthStateChanged, signOut } from 'firebase/auth'
 import { doc, onSnapshot } from 'firebase/firestore'
 import { auth, db } from '../lib/firebase'
+import { isRegistrationInProgress, subscribeRegistrationInProgress } from '../lib/authFlow'
 import { ActivityIndicator, Alert, Animated, Dimensions, Easing, View, Text, StyleSheet, TouchableOpacity, Pressable, Platform, Modal, ScrollView } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { BlurView } from 'expo-blur'
@@ -27,7 +28,7 @@ import CalendarScreen from '../screens/CalendarScreen'
 import {
   House, CalendarPlus, ClipboardText, CalendarBlank, Desktop,
   EnvelopeSimple, BellRinging, ChatCircleText, Books, BookOpenText,
-  Question, Scales, GearSix, SquaresFour, X,
+  Question, Scales, GearSix, SquaresFour, X, WarningOctagon, SignOut,
 } from 'phosphor-react-native'
 
 const Stack = createNativeStackNavigator()
@@ -260,9 +261,62 @@ function TabNavigator({ profile }) {
   )
 }
 
+function AccountRestrictedScreen({ status }) {
+  const meta = status === 'pending'
+    ? {
+        title: 'Account Pending Approval',
+        body: 'Your registration is waiting for administrator approval. Please check back once an admin confirms your account.',
+        color: '#D97706',
+        bg: '#FEF3C7',
+      }
+    : status === 'rejected'
+      ? {
+          title: 'Registration Rejected',
+          body: 'Your account registration was rejected. Please contact the LCspace administrator for assistance.',
+          color: '#DC2626',
+          bg: '#FEE2E2',
+        }
+      : status === 'SUSPENDED'
+        ? {
+            title: 'Account Suspended',
+            body: 'Your account has been suspended. Please visit the LCspace admin desk to resolve or appeal your suspension.',
+            color: '#DC2626',
+            bg: '#FEE2E2',
+          }
+        : {
+            title: 'Account Restricted',
+            body: 'Your account is currently unavailable. Please contact the LCspace administrator.',
+            color: '#DC2626',
+            bg: '#FEE2E2',
+          }
+
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#F8F9FD', justifyContent: 'center', alignItems: 'center', padding: 24 }}>
+      <View style={{ width: '100%', maxWidth: 360, backgroundColor: '#FFFFFF', borderRadius: 24, padding: 28, alignItems: 'center', shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 20, elevation: 6 }}>
+        <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: meta.bg, justifyContent: 'center', alignItems: 'center', marginBottom: 16 }}>
+          <WarningOctagon size={32} color={meta.color} weight="duotone" />
+        </View>
+        <Text style={{ fontSize: 19, fontWeight: '800', color: '#111827', textAlign: 'center', marginBottom: 8 }}>{meta.title}</Text>
+        <Text style={{ fontSize: 13.5, color: '#6B7280', textAlign: 'center', lineHeight: 20, marginBottom: 24 }}>{meta.body}</Text>
+        <TouchableOpacity
+          onPress={() => signOut(auth).catch(() => { })}
+          activeOpacity={0.85}
+          style={{ width: '100%', backgroundColor: COLORS.primary, paddingVertical: 14, borderRadius: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+        >
+          <SignOut size={16} color={COLORS.white} weight="bold" />
+          <Text style={{ color: COLORS.white, fontSize: 14, fontWeight: '700' }}>Back to Sign In</Text>
+        </TouchableOpacity>
+      </View>
+    </SafeAreaView>
+  )
+}
+
 export default function Navigation() {
   const [user, setUser] = useState(undefined)
-  const [profile, setProfile] = useState(null)
+  const [profile, setProfile] = useState(undefined)
+  const [registering, setRegistering] = useState(() => isRegistrationInProgress())
+
+  useEffect(() => subscribeRegistrationInProgress(setRegistering), [])
 
   useEffect(() => {
     let unsubProfile = null
@@ -270,8 +324,12 @@ export default function Navigation() {
       setUser(u)
       if (unsubProfile) { unsubProfile(); unsubProfile = null }
       if (u) {
+        setProfile(undefined)
         unsubProfile = onSnapshot(doc(db, 'users', u.uid), snap => {
           if (snap.exists()) setProfile({ uid: u.uid, ...snap.data() })
+          else setProfile(null)
+        }, () => {
+          setProfile(null)
         })
       } else {
         setProfile(null)
@@ -280,7 +338,9 @@ export default function Navigation() {
     return () => { unsubAuth(); if (unsubProfile) unsubProfile() }
   }, [])
 
-  if (user === undefined) {
+  const showAuthStack = !user || registering
+
+  if (user === undefined || (!showAuthStack && profile === undefined)) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: COLORS.primary }}>
         <ActivityIndicator size="large" color={COLORS.accent} />
@@ -289,12 +349,20 @@ export default function Navigation() {
     )
   }
 
+  if (!showAuthStack && profile?.status !== 'ACTIVE') {
+    return (
+      <ThemeProvider>
+        <AccountRestrictedScreen status={profile?.status || 'restricted'} />
+      </ThemeProvider>
+    )
+  }
+
   return (
     <ThemeProvider>
       <ContactProvider>
         <NavigationContainer>
           <Stack.Navigator screenOptions={{ headerShown: false }}>
-            {!user ? (
+            {showAuthStack ? (
               <>
                 <Stack.Screen name="Welcome" component={WelcomeScreen} />
                 <Stack.Screen name="Login" component={LoginScreen} />

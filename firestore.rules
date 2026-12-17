@@ -23,21 +23,29 @@ service cloud.firestore {
     function isAdmin() { return hasRole('admin'); }
     function isStaff() { return hasRole('staff') || isAdmin(); }
 
+    function userData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    /** Is the caller active (not pending/rejected/suspended) and under 3 strikes? */
+    function isAccountActive() {
+      return isAuth() &&
+        userData().status == 'ACTIVE' &&
+        (!('strike_count' in userData()) || userData().strike_count < 3);
+    }
+
     /** Guard incoming write data — only allow listed fields (no extra injection) */
     function onlyFields(fields) {
       return request.resource.data.keys().hasOnly(fields);
     }
 
     // ── /users/{uid} ─────────────────────────────────────────
-    // • Read is public so the unauthenticated Account Recovery flow can look up
-    //   a user by email and fetch their security question + recovery_email.
-    //   (The recovery answer is then validated client-side, and Firebase sends
-    //   the reset link only to recovery_email — never the typed input.)
+    // • Read requires authentication (no unauthenticated public reads).
     // • New self-registrations must start as student + pending + 0 strikes.
     // • Users can update their own non-sensitive fields.
     // • Only admin can change role / status / strikes or delete user docs.
     match /users/{uid} {
-      allow read: if true;
+      allow read: if isAuth();
 
       allow create: if isAdmin() || (
         isOwner(uid) &&
@@ -76,8 +84,8 @@ service cloud.firestore {
       allow read: if isAuth();
 
       // Staff can create (e.g. promoting waitlisted students); students create their own only
-      // Students CANNOT set status to anything other than 'Pending' — prevents self-approval.
-      allow create: if isStaff() || (isAuth() &&
+      // Students must be active (< 3 strikes) and CANNOT set status to anything other than 'Pending'.
+      allow create: if isStaff() || (isAccountActive() &&
         request.resource.data.user_id == request.auth.uid &&
         request.resource.data.status == 'Pending' &&
         onlyFields([
@@ -93,8 +101,8 @@ service cloud.firestore {
           (resource.data.status == 'Pending' || resource.data.status == 'Confirmed') &&
           request.resource.data.status == 'Cancelled' &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelled_at'])) ||
-        // Student can submit a 1-time renewal request (requires admin approval)
-        (isAuth() &&
+        // Active (< 3 strikes) student can submit a 1-time renewal request (requires admin approval)
+        (isAccountActive() &&
           resource.data.user_id == request.auth.uid &&
           (resource.data.status == 'Confirmed' || resource.data.status == 'Checked-In' || resource.data.status == 'Active') &&
           resource.data.renewed != true &&

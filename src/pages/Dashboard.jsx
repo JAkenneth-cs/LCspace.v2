@@ -833,17 +833,6 @@ function MessagesFab({ profile, messages: sharedMessages, onOpen }) {
   const [sending, setSending] = useState(false)
   const [status, setStatus] = useState(null)   // { type, text }
 
-  // When the student opens their messages, mark admin messages as read
-  // (this read receipt is visible to the admin as "Seen").
-  useEffect(() => {
-    if (!open) return
-    messages.forEach(m => {
-      if (!m.read) {
-        updateDoc(doc(db, 'admin_messages', m.id), { read: true, read_at: serverTimestamp() }).catch(() => { })
-      }
-    })
-  }, [open, messages])
-
   async function send(e) {
     e?.preventDefault?.()
     if (!subject.trim() || !body.trim() || sending) return
@@ -1413,18 +1402,35 @@ function DashboardInner() {
   const [adminMessages, setAdminMessages] = useState([])
   const [loggingOut, setLoggingOut] = useState(false)
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
-  const [unreadMail, setUnreadMail] = useState(0)
+  const [readBroadcastIds, setReadBroadcastIds] = useState([])
   useEffect(() => {
-    if (!profile?.uid) return
-    const q = query(collection(db, 'admin_messages'), where('recipient_uid', '==', profile.uid))
-    const unsub = onSnapshot(q, snap => {
-      const n = snap.docs
-        .map(d => d.data())
-        .filter(m => m.direction !== 'from_student' && !m.hidden_for_student && !m.read).length
-      setUnreadMail(n)
-    }, () => { })
-    return unsub
+    if (!profile?.uid) { setReadBroadcastIds([]); return }
+    try {
+      const saved = JSON.parse(localStorage.getItem(`lcspace_read_broadcasts_${profile.uid}`) || '[]')
+      setReadBroadcastIds(Array.isArray(saved) ? saved : [])
+    } catch { setReadBroadcastIds([]) }
   }, [profile?.uid])
+  const handleMarkBroadcastRead = useCallback((msgId) => {
+    if (!profile?.uid || !msgId) return
+    setReadBroadcastIds(prev => {
+      if (prev.includes(msgId)) return prev
+      const next = [...prev, msgId]
+      try { localStorage.setItem(`lcspace_read_broadcasts_${profile.uid}`, JSON.stringify(next)) } catch { }
+      return next
+    })
+  }, [profile?.uid])
+  const unreadMail = useMemo(() => {
+    if (!profile?.uid) return 0
+    let dismissed = new Set()
+    try { dismissed = new Set(JSON.parse(localStorage.getItem('lcspace_dismissed_msgs') || '[]')) } catch { }
+    const readBcast = new Set(readBroadcastIds)
+    return adminMessages.filter(m =>
+      m.direction !== 'from_student' &&
+      !m.hidden_for_student &&
+      !dismissed.has(m.id) &&
+      (m.recipient_id === 'all' ? !readBcast.has(m.id) : (m.recipient_uid === profile.uid && !m.read))
+    ).length
+  }, [adminMessages, profile?.uid, readBroadcastIds])
 
   useEffect(() => {
     const localFallback = JSON.parse(localStorage.getItem('lcspace_announcements') || '[]')
@@ -1491,7 +1497,11 @@ function DashboardInner() {
         snap.docs
           .map(d => ({ ...d.data(), docId: d.id }))
           .filter(b => !b.hidden_for_student)
-          .sort((a, b) => new Date(b.created_at?.seconds * 1000 || b.created_at) - new Date(a.created_at?.seconds * 1000 || a.created_at))
+          .sort((a, b) => {
+            const ta = a.created_at?.seconds ? a.created_at.seconds * 1000 : (a.created_at ? new Date(a.created_at).getTime() : Date.now())
+            const tb = b.created_at?.seconds ? b.created_at.seconds * 1000 : (b.created_at ? new Date(b.created_at).getTime() : Date.now())
+            return tb - ta
+          })
       )
     }, err => {
       console.warn('Firestore real-time fetch failed:', err.message)
@@ -1672,11 +1682,16 @@ function DashboardInner() {
     })
   }
 
-  // ── Cancellation — only available for Confirmed bookings ──────────────────────
+  // ── Cancellation — Pending or Confirmed within 15-min window ───────────────
   const handleCancelBooking = useCallback((booking) => {
+    const docKey = booking?.docId || booking?.firestoreId || booking?.id
+    if (!docKey) {
+      setAlertMsg('Unable to locate reservation ID. Please refresh and try again.')
+      return
+    }
     setConfirmModal({
       title: 'Cancel Reservation',
-      message: `Are you sure you want to cancel booking ${booking.id}? This cannot be undone and the room will be freed up.`,
+      message: `Are you sure you want to cancel booking ${booking.id || docKey}? This cannot be undone and the room will be freed up.`,
       danger: true,
       onConfirm: async () => {
         try {
@@ -1687,11 +1702,10 @@ function DashboardInner() {
             setAllBookings(updatedB)
             setBookings(updatedB.filter(b => b.student_id === profile.student_id))
           } else {
-            await updateDoc(doc(db, 'bookings', booking.docId), {
+            await updateDoc(doc(db, 'bookings', docKey), {
               status: 'Cancelled',
               cancelled_at: serverTimestamp(),
             })
-            try { await deleteDoc(doc(db, 'cyberspace_tokens', booking.docId)) } catch { }
           }
         } catch (err) {
           setAlertMsg('Unable to cancel reservation. Please try again.')
@@ -1709,9 +1723,16 @@ function DashboardInner() {
     navigate('/')
   }
 
+  const isBookingBlocked = profile?.status === 'SUSPENDED' || (profile?.strike_count ?? 0) >= 3
+
   async function handleBooking(e, { selectedDate, selectedRoom, selectedTime, purpose, groupSize } = {}) {
     if (e && e.preventDefault) e.preventDefault()
     setBookingMsg(null)
+
+    if (isBookingBlocked) {
+      setBookingMsg({ type: 'error', text: 'Your account is suspended or has 3+ strikes and cannot create reservations. Please submit a strike appeal or contact the admin desk.' })
+      return
+    }
 
     // ── Rate limiting ─────────────────────────────────────────
     const rl = checkRateLimit('booking')
@@ -1837,7 +1858,7 @@ function DashboardInner() {
         window.dispatchEvent(new CustomEvent('lcspace_data_updated', { detail: updated }))
       } else {
         await setDoc(doc(db, 'bookings', bookingId), { ...booking, created_at: serverTimestamp() })
-        setBookings(prev => [booking, ...prev])
+        setBookings(prev => [{ ...booking, docId: bookingId }, ...prev])
       }
     } catch (err) {
       console.error('Reservation write failed:', err?.code || '', err?.message || err)
@@ -1874,6 +1895,9 @@ function DashboardInner() {
   }
 
   async function handleRequestRenewal(booking, addMins) {
+    if (isBookingBlocked) {
+      return { error: 'Your account is suspended or has 3+ strikes and cannot request a reservation renewal. Please submit a strike appeal or contact the admin desk.' }
+    }
     const check = validateRenewalRequest({ booking, addMins, allBookings })
     if (!check.valid) return { error: check.error }
     const docKey = booking.docId || booking.firestoreId
@@ -1917,6 +1941,7 @@ function DashboardInner() {
         setAppealModal={setAppealModal}
         pendingAppeal={pendingAppeal}
         unreadNotifCount={unreadNotifCount}
+        unreadMail={unreadMail}
         onCyberspace={handleCyberspace}
         canAccessCyberspace={canAccessCyberspace}
         sidebarOpen={mobileSidebarOpen}
@@ -1942,6 +1967,7 @@ function DashboardInner() {
               onSubmit={handleBooking} message={bookingMsg} submitting={submitting}
               allBookings={allBookings}
               profile={profile}
+              isBookingBlocked={isBookingBlocked}
             />
           )}
           {view === 'bookings' && (
@@ -1953,6 +1979,7 @@ function DashboardInner() {
               onDelete={handleDeleteBooking}
               onCancel={handleCancelBooking}
               onRequestRenewal={handleRequestRenewal}
+              isBookingBlocked={isBookingBlocked}
               now={now}
               onReceipt={setReceiptModal}
             />
@@ -1973,7 +2000,11 @@ function DashboardInner() {
             <BookingCalendar bookings={bookings} setView={setView} />
           )}
           {view === 'mail' && (
-            <StudentMail profile={profile} />
+            <StudentMail
+              profile={profile}
+              readBroadcastIds={readBroadcastIds}
+              onMarkBroadcastRead={handleMarkBroadcastRead}
+            />
           )}
           {view === 'help' && (
             <StudentHelp profile={profile} />
@@ -2300,7 +2331,7 @@ function SidebarProfileCard({ profile, onSignOut, setView }) {
   )
 }
 
-function Sidebar({ view, setView, displayName, profile, todayBooking, bookings, onSignOut, navigate, setAlertMsg, setCyberspaceModal, setAppealModal, pendingAppeal, unreadNotifCount = 0, onCyberspace, canAccessCyberspace, sidebarOpen, onCloseSidebar }) {
+function Sidebar({ view, setView, displayName, profile, todayBooking, bookings, onSignOut, navigate, setAlertMsg, setCyberspaceModal, setAppealModal, pendingAppeal, unreadNotifCount = 0, unreadMail = 0, onCyberspace, canAccessCyberspace, sidebarOpen, onCloseSidebar }) {
   const NAV = [
     { key: 'overview', Icon: LayoutDashboard, label: 'Overview' },
     { key: 'reserve', Icon: Calendar, label: 'Reserve Facility' },
@@ -2313,20 +2344,6 @@ function Sidebar({ view, setView, displayName, profile, todayBooking, bookings, 
     { key: 'settings', Icon: Settings, label: 'Account Settings' },
   ]
 
-  // Unseen-mail indicator: count unread direct messages → shows a yellow dot on
-  // the Mail nav item, which clears once the student opens Mail (messages read).
-  const [unreadMail, setUnreadMail] = useState(0)
-  useEffect(() => {
-    if (!profile?.uid) return
-    const q = query(collection(db, 'admin_messages'), where('recipient_uid', '==', profile.uid))
-    const unsub = onSnapshot(q, snap => {
-      const n = snap.docs
-        .map(d => d.data())
-        .filter(m => m.direction !== 'from_student' && !m.hidden_for_student && !m.read).length
-      setUnreadMail(n)
-    }, () => { })
-    return unsub
-  }, [profile?.uid])
   const unseen = { mail: unreadMail > 0 }
 
   return (
@@ -2488,6 +2505,18 @@ function Overview({ firstName, profile, bookings, todayBooking, setView, today, 
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto">
+
+      {isBookingBlocked && (
+        <div className="mb-5 bg-red-50 border border-red-200 text-red-800 rounded-2xl px-5 py-4 flex items-start gap-3 shadow-sm">
+          <AlertOctagon size={18} className="text-red-600 mt-0.5 flex-shrink-0" />
+          <div className="text-sm">
+            <p className="font-bold">Booking Restricted</p>
+            <p className="text-xs text-red-700 mt-0.5">
+              Your account is suspended or has reached 3 strikes. You cannot submit new reservations until an admin resolves or resets your strikes.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* ── Building hero ── */}
       <div className="relative rounded-2xl sm:rounded-3xl overflow-hidden mb-5 sm:mb-6 shadow-xl sm:shadow-2xl min-h-[220px] sm:h-[230px]">
@@ -2755,7 +2784,8 @@ function Reserve({
   message,
   submitting,
   allBookings = [],
-  profile
+  profile,
+  isBookingBlocked = false
 }) {
   const { theme } = useTheme()
   const isDark = theme === 'dark'
@@ -2837,6 +2867,18 @@ function Reserve({
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto">
+
+      {isBookingBlocked && (
+        <div className="mb-5 bg-red-50 border border-red-200 text-red-800 rounded-2xl px-5 py-4 flex items-start gap-3 shadow-sm">
+          <AlertOctagon size={18} className="text-red-600 mt-0.5 flex-shrink-0" />
+          <div className="text-sm">
+            <p className="font-bold">Booking Restricted</p>
+            <p className="text-xs text-red-700 mt-0.5">
+              Your account is suspended or has reached 3 strikes. You cannot submit new reservations until an admin resolves or resets your strikes.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* ── Progress Steps ── */}
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm px-8 py-4 mb-5">
@@ -3169,7 +3211,7 @@ function Reserve({
                 </div>
               )}
 
-              <button type="submit" disabled={isSubmitting || !purpose}
+              <button type="submit" disabled={isSubmitting || !purpose || isBookingBlocked}
                 className="w-full py-3 rounded-xl font-bold transition disabled:opacity-40 flex items-center justify-center gap-2 text-sm shadow-lg bg-[#262367] hover:bg-[#35318c] text-white shadow-[#262367]/20">
                 {isSubmitting
                   ? <><svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg> Processing…</>
@@ -3207,9 +3249,11 @@ function StepBadge({ n, step, done }) {
 
 // Helper: compute ms remaining in 15-min cancel window
 function getCancelMsLeft(booking, now) {
+  if (!booking.created_at) return CANCEL_WINDOW_MS
   const createdMs = booking.created_at?.seconds
     ? booking.created_at.seconds * 1000
-    : new Date(booking.created_at || 0).getTime()
+    : new Date(booking.created_at).getTime()
+  if (Number.isNaN(createdMs)) return CANCEL_WINDOW_MS
   return Math.max(0, CANCEL_WINDOW_MS - (now - createdMs))
 }
 
@@ -3229,7 +3273,7 @@ function CancelCountdown({ msLeft }) {
   )
 }
 
-function Reservations({ bookings, allBookings = [], setView, statusStyles, onDelete, onCancel, onRequestRenewal, now, onReceipt }) {
+function Reservations({ bookings, allBookings = [], setView, statusStyles, onDelete, onCancel, onRequestRenewal, isBookingBlocked = false, now, onReceipt }) {
   const { theme } = useTheme()
   const isDark = theme === 'dark'
   const cancellable = ['Pending', 'Confirmed']
@@ -3349,7 +3393,7 @@ function Reservations({ bookings, allBookings = [], setView, statusStyles, onDel
                       </td>
                       <td className="px-3 py-4">
                         <div className="flex items-center gap-1.5 flex-nowrap">
-                          {['Confirmed', 'Checked-In', 'Active'].includes(b.status) && !b.renewed && b.renewal_status !== 'Pending' && (
+                          {['Confirmed', 'Checked-In', 'Active'].includes(b.status) && !b.renewed && b.renewal_status !== 'Pending' && !isBookingBlocked && (
                             <button
                               onClick={() => openRenewModal(b)}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 text-xs font-semibold hover:bg-amber-100 transition whitespace-nowrap"
@@ -4071,7 +4115,7 @@ function AccountSettings({ profile, setProfile }) {
 // STUDENT MAIL & HELP COMPONENTS
 // ─────────────────────────────────────────────────────────────
 
-function StudentMail({ profile }) {
+function StudentMail({ profile, readBroadcastIds = [], onMarkBroadcastRead }) {
   const { theme } = useTheme()
   const isDark = theme === 'dark'
   const navigate = useNavigate()
@@ -4087,17 +4131,7 @@ function StudentMail({ profile }) {
   const [activeTab, setActiveTab] = useState('inbox') // 'inbox' | 'sent'
   const [replyOpen, setReplyOpen] = useState(false)
   const [replyMessage, setReplyMessage] = useState('')
-
-  // Opening Mail marks all unread direct messages as read — this clears the
-  // yellow "unseen" dot in the sidebar (and flips the admin's receipt to Seen).
-  useEffect(() => {
-    if (!profile?.uid) return
-    messages.forEach(m => {
-      if (m.recipient_uid === profile.uid && m.direction !== 'from_student' && !m.read && !m.id?.startsWith('local')) {
-        updateDoc(doc(db, 'admin_messages', m.id), { read: true, read_at: serverTimestamp() }).catch(() => { })
-      }
-    })
-  }, [messages, profile?.uid])
+  const [replyError, setReplyError] = useState('')
 
   useEffect(() => {
     if (!profile?.uid) { setLoading(false); return }
@@ -4180,14 +4214,16 @@ function StudentMail({ profile }) {
 
   async function handleReply(e) {
     e.preventDefault()
-    if (!replyMessage.trim() || !selected) return
+    if (!replyMessage.trim() || !selected || !profile?.uid) return
     setComposeSending(true)
+    setReplyError('')
     try {
-      const reSubject = selected.subject.startsWith('Re: ') ? selected.subject : `Re: ${selected.subject}`
+      const baseSubj = String(selected?.subject || 'Message')
+      const reSubject = baseSubj.startsWith('Re: ') ? baseSubj : `Re: ${baseSubj}`
       await addDoc(collection(db, 'admin_messages'), {
         direction: 'from_student',
         sender_uid: profile.uid,
-        sender_student_id: profile.student_id,
+        sender_student_id: profile.student_id || '',
         sender_name: profile.name || 'Student',
         subject: sanitizeText(reSubject),
         message: sanitizeText(replyMessage),
@@ -4198,6 +4234,7 @@ function StudentMail({ profile }) {
       setReplyOpen(false)
     } catch (err) {
       console.error(err)
+      setReplyError('Failed to send reply. Please try again.')
     }
     setComposeSending(false)
   }
@@ -4327,16 +4364,27 @@ function StudentMail({ profile }) {
             </div>
           ) : (
             <div className={`divide-y ${isDark ? 'divide-white/[0.06]' : 'divide-gray-100'}`}>
-              {tabMsgs.map(msg => (
+              {tabMsgs.map(msg => {
+                const isMsgUnread = msg.direction !== 'from_student' && (
+                  msg.recipient_id === 'all'
+                    ? !readBroadcastIds.includes(msg.id)
+                    : (msg.recipient_uid === profile?.uid && !msg.read)
+                )
+                return (
                 <div
                   key={msg.id}
                   className={`group relative w-full px-6 py-4 transition cursor-pointer ${isDark ? 'hover:bg-white/5' : 'hover:bg-gray-50'} ${selected?.id === msg.id ? isDark ? 'bg-white/5 border-l-2 border-[#262367]' : 'bg-blue-50/50 border-l-2 border-[#262367]' : 'border-l-2 border-transparent'}`}
                   onClick={() => {
                     const opening = selected?.id !== msg.id
                     setSelected(opening ? msg : null)
-                    // Mark admin → student messages as read on open (visible to admin as "Seen")
-                    if (opening && !msg.read && msg.direction !== 'from_student' && msg.recipient_uid === profile?.uid) {
-                      updateDoc(doc(db, 'admin_messages', msg.id), { read: true, read_at: serverTimestamp() }).catch(() => { })
+                    setReplyOpen(false)
+                    setReplyError('')
+                    if (opening && msg.direction !== 'from_student') {
+                      if (msg.recipient_id === 'all') {
+                        onMarkBroadcastRead?.(msg.id)
+                      } else if (!msg.read && msg.recipient_uid === profile?.uid && !msg.id?.startsWith('local')) {
+                        updateDoc(doc(db, 'admin_messages', msg.id), { read: true, read_at: serverTimestamp() }).catch(() => { })
+                      }
                     }
                   }}
                 >
@@ -4355,8 +4403,8 @@ function StudentMail({ profile }) {
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2 mb-0.5">
-                        <span className={`text-sm truncate flex items-center ${msg.direction !== 'from_student' && msg.recipient_uid === profile?.uid && !msg.read ? 'font-extrabold text-gray-900' : 'font-semibold text-gray-800'}`}>
-                          {msg.direction !== 'from_student' && msg.recipient_uid === profile?.uid && !msg.read && (
+                        <span className={`text-sm truncate flex items-center ${isMsgUnread ? 'font-extrabold text-gray-900' : 'font-semibold text-gray-800'}`}>
+                          {isMsgUnread && (
                             <span className="inline-block w-2 h-2 rounded-full bg-[#262367] mr-1.5 flex-shrink-0" />
                           )}
                           {msg.subject}
@@ -4388,7 +4436,8 @@ function StudentMail({ profile }) {
                     </button>
                   </div>
                 </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </div>
@@ -4425,7 +4474,7 @@ function StudentMail({ profile }) {
                 <div className="flex items-center gap-2 flex-shrink-0">
                   {selected.direction !== 'from_student' && (
                     <button
-                      onClick={() => { setReplyOpen(v => !v); setReplyMessage('') }}
+                      onClick={() => { setReplyOpen(v => !v); setReplyMessage(''); setReplyError('') }}
                       className="text-xs text-[#262367] hover:text-white hover:bg-[#262367] border border-[#262367]/30 hover:border-[#262367] rounded-lg px-3 py-1.5 transition flex items-center gap-1.5 font-medium"
                     >
                       <Send size={11} /> Reply
@@ -4500,6 +4549,9 @@ function StudentMail({ profile }) {
                     autoFocus
                     className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-1 focus:ring-[#262367] focus:border-[#262367] transition resize-none"
                   />
+                  {replyError && (
+                    <p className="text-xs text-red-600 font-medium">{replyError}</p>
+                  )}
                   <div className="flex items-center gap-2">
                     <button type="submit" disabled={composeSending}
                       className="flex items-center gap-1.5 px-4 py-2 bg-[#262367] text-white rounded-lg text-xs font-semibold hover:bg-[#35318c] transition disabled:opacity-50">
@@ -4531,14 +4583,14 @@ function StudentHelp({ profile }) {
   const [deletingTicketId, setDeletingTicketId] = useState(null)
 
   useEffect(() => {
-    if (!profile || !profile.student_id) { setLoadingTickets(false); return }
+    if (!profile?.uid) { setLoadingTickets(false); return }
     if (sessionStorage.getItem('dev_user')) {
       const prev = JSON.parse(localStorage.getItem('lcspace_help_tickets') || '[]')
-      setTickets(prev.filter(t => t.student_id === profile.student_id))
+      setTickets(prev.filter(t => t.user_id === profile.uid || t.student_id === profile.student_id))
       setLoadingTickets(false)
       return
     }
-    const q = query(collection(db, 'help_tickets'), where('student_id', '==', profile.student_id))
+    const q = query(collection(db, 'help_tickets'), where('user_id', '==', profile.uid))
     const unsub = onSnapshot(q, snap => {
       const fetched = snap.docs.map(d => ({ id: d.id, ...d.data() }))
       fetched.sort((a, b) => {
@@ -4568,6 +4620,7 @@ function StudentHelp({ profile }) {
       const prev = JSON.parse(localStorage.getItem('lcspace_help_tickets') || '[]')
       const newTicket = {
         id: genId('TKT'),
+        user_id: profile?.uid || 'dev',
         student_id: profile?.student_id || 'unknown',
         student_name: profile?.name || 'Unknown Student',
         email: profile?.email || '',
@@ -4585,10 +4638,16 @@ function StudentHelp({ profile }) {
       setTimeout(() => setStatus(null), 5000)
       return
     }
+    if (!profile?.uid) {
+      setStatus({ type: 'error', text: 'Your session is missing a user ID. Please sign in again.' })
+      setSending(false)
+      return
+    }
     try {
       const cleanSubject = sanitizeText(subject)
       const cleanMessage = sanitizeText(message)
       await setDoc(doc(collection(db, 'help_tickets')), {
+        user_id: profile.uid,
         student_id: profile?.student_id || 'unknown',
         student_name: profile?.name || 'Unknown Student',
         email: profile?.email || '',
@@ -4604,7 +4663,7 @@ function StudentHelp({ profile }) {
       setStatus({ type: 'error', text: 'Unable to submit ticket. Please try again.' })
     }
     setSending(false)
-    setTimeout(() => { if (status?.type === 'success') setStatus(null) }, 5000)
+    setTimeout(() => setStatus(prev => (prev?.type === 'success' ? null : prev)), 5000)
   }
 
   async function handleDeleteTicket(ticket) {
@@ -4772,7 +4831,8 @@ function BookingCalendar({ bookings, setView }) {
   const bookingsByDate = useMemo(() => {
     const map = {}
     bookings.forEach(b => {
-      const key = b.booking_date || (b.date ? new Date(b.date).toISOString().split('T')[0] : null)
+      const parsedDate = b.date ? new Date(b.date) : null
+      const key = b.booking_date || (parsedDate && !Number.isNaN(parsedDate.getTime()) ? localISO(parsedDate) : null)
       if (!key) return
       if (!map[key]) map[key] = []
       map[key].push(b)
@@ -4967,19 +5027,19 @@ function GuideAndRules() {
   const faqItems = [
     {
       q: 'How do I make a reservation?',
-      a: 'Go to "Reserve Facility" from the sidebar. Choose your room, date, time slot, and purpose, then submit. Your booking will be marked Pending until an admin reviews and confirms it.',
+      a: 'Go to "Reserve Facility" from the sidebar. Choose your date, room, start and end time (30 minutes to 2 hours), and purpose, then submit. Your booking will be marked Pending until an admin reviews and confirms it.',
     },
     {
       q: 'How many reservations can I make per day?',
-      a: 'Only one reservation per student per day. The system will block any second reservation on the same date — cancel the first one (if still Pending) before booking another, or wait until the next day.',
+      a: 'Only one active reservation per student per day (completed, cancelled, or no-show bookings do not block a new one). Cancel a Pending or Confirmed booking within 15 minutes before booking another, or wait until the next day.',
     },
     {
       q: 'Can I cancel my booking?',
-      a: 'Cancellation is available only while the booking is Pending and only within 15 minutes of creating it. Once it is Confirmed (or once the 15-minute window passes), you must contact the LCspace admin desk to cancel.',
+      a: 'Cancellation is available for Pending or Confirmed bookings on the web (or Pending bookings on mobile) within 15 minutes of creating the reservation. Once the 15-minute window passes, you must contact the LCspace admin desk to cancel.',
     },
     {
       q: 'Can I delete a booking from my list?',
-      a: 'You can remove Confirmed, Checked-In, or Cancelled bookings from your personal list — but the record is still retained by the admin. Pending bookings cannot be deleted from your list (you may still cancel them within 15 minutes).',
+      a: 'You can remove Completed (Done), Cancelled, or No-Show bookings from your personal list on the web — the record is still retained by the admin. Active and Pending bookings remain listed until completed or cancelled.',
     },
     {
       q: 'What is the Check-In requirement?',
@@ -5057,8 +5117,8 @@ function GuideAndRules() {
           </div>
         </AccordionItem>
 
-        {/* Time Slots */}
-        <AccordionItem itemKey="timeslots" title="Available Time Slots" icon={<Clock size={15} className="text-[#262367]" />}>
+        {/* Time & Extensions */}
+        <AccordionItem itemKey="timeslots" title="Operating Hours & Flexible Time" icon={<Clock size={15} className="text-[#262367]" />}>
           <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
             {timeSlots.map(({ slot, label }) => (
               <div key={slot} className="bg-[#262367]/5 border border-[#262367]/10 rounded-xl p-3 text-center">
@@ -5067,15 +5127,15 @@ function GuideAndRules() {
               </div>
             ))}
           </div>
-          <p className="mt-3 text-xs text-gray-500">Each time slot is exactly 2 hours. Sessions cannot be extended beyond the reserved window.</p>
+          <p className="mt-3 text-xs text-gray-500">Pick any 30-minute to 2-hour window between 8:00 AM and 4:00 PM. Confirmed or active bookings are eligible for a one-time extension (up to +2 hours, ending by 4:00 PM) with admin approval.</p>
         </AccordionItem>
 
         {/* Booking Process */}
         <AccordionItem itemKey="booking" title="How to Book a Facility" icon={<CalendarDays size={15} className="text-[#262367]" />}>
           <ol className="mt-4 space-y-4">
             {[
-              { n: '1', title: 'Reserve a Slot', desc: 'Go to "Reserve Facility", pick a room, date, time slot, and enter your purpose and group size. Only one reservation per student per day is allowed.' },
-              { n: '2', title: 'Wait for Admin Confirmation', desc: 'Your booking starts as Pending. An admin will review and confirm or decline your request. You may cancel within 15 minutes while still Pending — after that, only the admin can cancel.' },
+              { n: '1', title: 'Reserve a Slot', desc: 'Go to "Reserve Facility", pick a date, room, start/end time, and enter your purpose and group size. Only one active reservation per student per day is allowed.' },
+              { n: '2', title: 'Wait for Admin Confirmation', desc: 'Your booking starts as Pending. An admin will review and confirm or decline your request. You may cancel within 15 minutes of creating the booking — after that, only the admin can cancel.' },
               { n: '3', title: 'Check In at the Desk', desc: 'Once Confirmed, visit the LCspace admin desk in person. Staff will mark you as Checked-In and hand you a personal Cyberspace access code.' },
               { n: '4', title: 'Access Cyberspace', desc: 'After check-in, the Cyberspace button unlocks during your reserved time window. Enter your access code to join the session.' },
               { n: '5', title: 'Session Ends Automatically', desc: 'Access closes at the end of your reserved slot. Please save your work and log off before the session expires.' },
@@ -5143,7 +5203,7 @@ function GuideAndRules() {
           <div className="mt-4 space-y-3">
             {[
               'Bookings are for the registered student only. Do not share your login credentials.',
-              'Arrive on time. Your time slot is fixed and cannot be extended regardless of late arrival.',
+              'Arrive on time. Late arrivals do not extend your end time; one-time extensions must be requested separately and approved by admin.',
               'The facility must be left clean and orderly after every session. Return all equipment to its original position.',
               'Keep noise levels appropriate for an academic environment. Be considerate of other users.',
               'Food and drinks with strong odors are not allowed inside the rooms.',
@@ -5191,7 +5251,7 @@ function GuideAndRules() {
                 </div>
               ))}
             </div>
-            <p className="text-xs text-gray-500 mt-2">Strikes may be appealed by submitting a Help ticket. Decisions are made by the LCspace administration.</p>
+            <p className="text-xs text-gray-500 mt-2">Strikes may be appealed directly through the <strong>Appeal Strikes</strong> option in your portal (or Profile tab on mobile). Decisions are made by the LCspace administration.</p>
           </div>
         </AccordionItem>
 
