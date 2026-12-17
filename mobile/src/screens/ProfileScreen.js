@@ -29,7 +29,6 @@ import {
   Warning as TriangleAlert,
   EnvelopeSimple as Mail,
   Key,
-  CaretDown as ChevronDown,
   X,
   PencilSimpleLine as PenLine,
   IdentificationCard as User,
@@ -37,21 +36,10 @@ import {
 } from 'phosphor-react-native'
 import * as ImagePicker from 'expo-image-picker'
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator'
-import { sanitizeName, sanitizeText, sanitizeEmail, isValidEmail } from '../lib/validation'
-import { sha256 } from '../lib/crypto'
+import { sanitizeName } from '../lib/validation'
 import { useAlert } from '../components/AlertModal'
 
 const SHEET_MAX = Dimensions.get('window').height * 0.62
-
-const SECURITY_QUESTIONS = [
-  'Enter your own recovery PIN code',
-  "What is your mother's maiden name?",
-  "What was the name of your first pet?",
-  "What city were you born in?",
-  "What was your childhood nickname?",
-  "What is the name of your elementary school?",
-  "What is your favorite book or movie?",
-]
 
 // ── Guide & Rules content ─────────────────────────────────────────
 const GUIDE_SECTIONS = [
@@ -167,12 +155,6 @@ export default function ProfileScreen({ profile, route }) {
   const [savingName, setSavingName] = useState(false)
   const [resetSent, setResetSent] = useState(false)
   const [sendingReset, setSendingReset] = useState(false)
-  // Account Recovery
-  const [recoveryEmail, setRecoveryEmail] = useState('')
-  const [securityQuestion, setSecurityQuestion] = useState('')
-  const [recoveryAnswer, setRecoveryAnswer] = useState('')
-  const [savingRecovery, setSavingRecovery] = useState(false)
-  const [showQPicker, setShowQPicker] = useState(false)
   // Strike appeals
   const [pendingAppeal, setPendingAppeal] = useState(null)
   const [appealReason, setAppealReason] = useState('')
@@ -210,15 +192,7 @@ export default function ProfileScreen({ profile, route }) {
     setSubmittingAppeal(false)
   }
 
-  function closeModal() { setModal(null); setResetSent(false); setShowQPicker(false) }
-
-  function openRecovery() {
-    setRecoveryEmail(profile?.recovery_email || profile?.email || '')
-    setSecurityQuestion(profile?.recovery_question || '')
-    // Answer is stored hashed — never pre-fill, always require fresh entry.
-    setRecoveryAnswer('')
-    setModal('recovery')
-  }
+  function closeModal() { setModal(null); setResetSent(false) }
 
   async function savePreferredName() {
     const cleanName = sanitizeName(prefName)
@@ -240,36 +214,12 @@ export default function ProfileScreen({ profile, route }) {
     setSendingReset(false)
   }
 
-  async function saveRecovery() {
-    const cleanEmail = sanitizeEmail(recoveryEmail)
-    const cleanQuestion = sanitizeText(securityQuestion)
-    const cleanAnswer = sanitizeText(recoveryAnswer)
-    if (!cleanEmail || !isValidEmail(cleanEmail)) { showAlert('Required', 'Enter a valid recovery email address.'); return }
-    if (!cleanQuestion) { showAlert('Required', 'Select a security question.'); return }
-    if (!cleanAnswer) { showAlert('Required', 'Enter your answer or PIN code.'); return }
-    setSavingRecovery(true)
-    try {
-      // Hash the answer before storing — case-insensitive, trimmed.
-      const answerHash = await sha256(cleanAnswer.trim().toLowerCase())
-      await updateDoc(doc(db, 'users', profile.uid), {
-        recovery_email: cleanEmail,
-        recovery_question: cleanQuestion,
-        recovery_answer: answerHash,
-      })
-      closeModal()
-      showAlert('Saved', 'Your recovery details have been saved.')
-    } catch { showAlert('Error', 'Could not save recovery details.') }
-    setSavingRecovery(false)
-  }
-
   async function handleLogout() {
     showAlert('Log Out', 'Are you sure you want to log out?', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Log Out', style: 'destructive', onPress: () => signOut(auth) },
     ])
   }
-
-  const hasRecovery = !!(profile?.recovery_email || profile?.recovery_question)
 
   // ── Photo upload (3-month cooldown, same rules as website) ──
   const [photoUploading, setPhotoUploading] = useState(false)
@@ -459,7 +409,7 @@ export default function ProfileScreen({ profile, route }) {
           {/* ── Preferences ── */}
           <Text style={[s.groupLabel, { color: theme.label }]}>Preferences</Text>
           <View style={s.sectionGroup}>
-            <View style={[s.row, { borderBottomColor: theme.cardBorder }]}>
+            <View style={[s.row, s.rowLast, { borderBottomColor: theme.cardBorder }]}>
               <View style={[s.rowIcon, { backgroundColor: theme.type === 'dark' ? '#312E5C' : '#FEF3C7' }]}>
                 {theme.type === 'dark'
                   ? <Moon size={17} color="#A78BFA" weight="duotone" />
@@ -511,12 +461,6 @@ export default function ProfileScreen({ profile, route }) {
                 })}
               </View>
             </View>
-
-            <SettingsRow icon={Lock} iconBg="#FEE2E2" iconColor="#EF4444"
-              label="Account Recovery"
-              value={hasRecovery ? profile.recovery_email : 'Not configured — tap to set up'}
-              valueColor={hasRecovery ? undefined : COLORS.red}
-              onPress={openRecovery} last theme={theme} />
           </View>
 
           {/* ── Resources ── */}
@@ -762,84 +706,6 @@ export default function ProfileScreen({ profile, route }) {
                   </TouchableOpacity>
                 </>
               )}
-            </View>
-          </View>
-        </Modal>
-
-        {/* ── Account Recovery — Half-screen sheet ── */}
-        <Modal visible={modal === 'recovery'} transparent animationType="slide" onRequestClose={closeModal}>
-          <View style={s.overlay}>
-            <TouchableOpacity style={StyleSheet.absoluteFill} onPress={closeModal} activeOpacity={1} />
-            <View style={[s.sheet, { backgroundColor: theme.modal, maxHeight: SHEET_MAX }]}>
-              <View style={[s.handle, { backgroundColor: theme.cardBorder }]} />
-              <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-                <Text style={[s.sheetTitle, { color: theme.text }]}>Account Recovery</Text>
-                <Text style={[s.sheetHint, { color: theme.textMuted }]}>
-                  Set up recovery details to regain access if you forget your password.
-                </Text>
-
-                <Text style={[s.inputLabel, { color: theme.textSub }]}>Recovery Email</Text>
-                <TextInput
-                  style={[s.input, { backgroundColor: theme.input, borderColor: theme.inputBorder, color: theme.text }]}
-                  value={recoveryEmail}
-                  onChangeText={setRecoveryEmail}
-                  placeholder="Enter recovery email"
-                  placeholderTextColor={COLORS.gray400}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                />
-
-                <Text style={[s.inputLabel, { color: theme.textSub }]}>Security Question</Text>
-                <TouchableOpacity
-                  onPress={() => setShowQPicker(true)}
-                  style={[s.pickerBtn, { backgroundColor: theme.input, borderColor: theme.inputBorder }]}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[s.pickerText, { color: securityQuestion ? theme.text : COLORS.gray400 }]} numberOfLines={1}>
-                    {securityQuestion || 'Select a security question'}
-                  </Text>
-                  <ChevronDown size={16} color={COLORS.gray400} />
-                </TouchableOpacity>
-
-                <Text style={[s.inputLabel, { color: theme.textSub }]}>Answer / PIN Code</Text>
-                <TextInput
-                  style={[s.input, { backgroundColor: theme.input, borderColor: theme.inputBorder, color: theme.text }]}
-                  value={recoveryAnswer}
-                  onChangeText={setRecoveryAnswer}
-                  placeholder={securityQuestion === 'Enter your own recovery PIN code' ? 'Enter your PIN code' : 'Enter your answer'}
-                  placeholderTextColor={COLORS.gray400}
-                />
-
-                <TouchableOpacity onPress={saveRecovery} style={s.saveBtn} disabled={savingRecovery} activeOpacity={0.85}>
-                  {savingRecovery
-                    ? <><ActivityIndicator color={COLORS.primary} /><Text style={[s.saveBtnText, { marginLeft: 6 }]}>Saving…</Text></>
-                    : <><Shield size={16} color={COLORS.primary} /><Text style={s.saveBtnText}>Save Recovery Details</Text></>
-                  }
-                </TouchableOpacity>
-              </ScrollView>
-            </View>
-          </View>
-        </Modal>
-
-        {/* ── Security Question Picker — transparent overlay ── */}
-        <Modal visible={showQPicker} transparent animationType="fade" onRequestClose={() => setShowQPicker(false)}>
-          <View style={s.qPickerOverlay}>
-            <TouchableOpacity style={StyleSheet.absoluteFill} onPress={() => setShowQPicker(false)} activeOpacity={1} />
-            <View style={[s.qPickerCard, { backgroundColor: theme.modal }]}>
-              <Text style={[s.qPickerTitle, { color: theme.text }]}>Select a Security Question</Text>
-              {SECURITY_QUESTIONS.map(q => (
-                <TouchableOpacity
-                  key={q}
-                  onPress={() => { setSecurityQuestion(q); setShowQPicker(false) }}
-                  style={[s.qOption, { borderBottomColor: theme.cardBorder }]}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[s.qOptionText, { color: theme.text }, securityQuestion === q && s.qOptionActive]} numberOfLines={2}>
-                    {q}
-                  </Text>
-                  {securityQuestion === q && <Check size={15} color={COLORS.primary} />}
-                </TouchableOpacity>
-              ))}
             </View>
           </View>
         </Modal>

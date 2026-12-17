@@ -1,12 +1,11 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { signInWithEmailAndPassword, signOut, sendPasswordResetEmail } from 'firebase/auth'
-import { doc, getDoc, collection, query, where, getDocs } from 'firebase/firestore'
+import { doc, getDoc } from 'firebase/firestore'
 import { auth, db, trackEvent, securityLog } from '../lib/firebase'
 import { Mail, Lock, Eye, EyeOff, AlertCircle, CalendarCheck, Users, BookOpen, ArrowRight, ArrowLeft, CheckCircle2 } from 'lucide-react'
 import { checkRateLimit, resetRateLimit, formatRetryAfter } from '../lib/rateLimit'
-import { sanitizeText, sanitizeEmail, isValidUspfEmail, isValidEmail } from '../lib/validation'
-import { sha256 } from '../lib/crypto'
+import { sanitizeEmail, isValidEmail } from '../lib/validation'
 
 function mapAuthError(err) {
   const code = err?.code || ''
@@ -30,15 +29,12 @@ export default function Login() {
   const [loading, setLoading] = useState(false)
   const [showPass, setShowPass] = useState(false)
 
-  // Recovery State
-  const [viewState, setViewState] = useState('login'); // 'login', 'recover-email', 'recover-question', 'recover-success'
+  // Password Reset State
+  const [viewState, setViewState] = useState('login'); // 'login', 'recover-email', 'recover-success'
   const [recoverEmail, setRecoverEmail] = useState('');
-  const [recoverData, setRecoverData] = useState(null); // { question, answer }
-  const [recoverAnswerInput, setRecoverAnswerInput] = useState('');
+  const [recoverSentEmail, setRecoverSentEmail] = useState('');
   const [recoverError, setRecoverError] = useState('');
   const [recoverLoading, setRecoverLoading] = useState(false);
-  const [wrongAnswerCount, setWrongAnswerCount] = useState(0);
-  const MAX_WRONG_ANSWERS = 3;
 
   async function handleSubmit(e) {
     e.preventDefault()
@@ -125,145 +121,42 @@ export default function Login() {
     e.preventDefault();
     setRecoverError('');
 
-    // Check rate limit for recovery attempts
     const rl = checkRateLimit('recovery');
     if (!rl.allowed) {
-      setRecoverError(`Too many recovery attempts. Please wait ${formatRetryAfter(rl.retryAfterMs)} before trying again.`);
+      setRecoverError(`Too many reset attempts. Please wait ${formatRetryAfter(rl.retryAfterMs)} before trying again.`);
       return;
     }
 
-    setRecoverLoading(true);
-
-    // Sanitize and validate recovery email input
     const cleanRecoverEmail = sanitizeEmail(recoverEmail);
     if (!cleanRecoverEmail) {
-      setRecoverError('Please enter your school email address.');
-      setRecoverLoading(false);
+      setRecoverError('Please enter your email address.');
       return;
     }
-    if (!isValidUspfEmail(cleanRecoverEmail)) {
-      setRecoverError('Please enter a valid USPF email address (e.g. student@uspf.edu.ph).');
-      setRecoverLoading(false);
-      return;
-    }
-
-    try {
-      const q = query(collection(db, 'users'), where('email', '==', cleanRecoverEmail));
-      const snapshot = await getDocs(q);
-      if (snapshot.empty) {
-        setRecoverError('No account found with this email.');
-        setRecoverLoading(false);
-        return;
-      }
-      const userData = snapshot.docs[0].data();
-      if (!userData.recovery_question || !userData.recovery_answer) {
-        setRecoverError('Account recovery is not set up for this user. Please contact the administrator.');
-        setRecoverLoading(false);
-        return;
-      }
-      if (!userData.recovery_email) {
-        setRecoverError('No recovery email configured for this account.');
-        setRecoverLoading(false);
-        return;
-      }
-
-      setRecoverData({
-        uid: snapshot.docs[0].id,
-        question: userData.recovery_question,
-        answer: userData.recovery_answer,
-        recovery_email: userData.recovery_email,
-        // Legacy fallback — accounts that haven't been migrated still have this here
-        student_password: userData.student_password || null,
-      });
-      setViewState('recover-question');
-    } catch (err) {
-      console.error(err);
-      setRecoverError('Failed to verify email. Please try again.');
-    }
-    setRecoverLoading(false);
-  };
-
-  const handleRecoverAnswerSubmit = async (e) => {
-    e.preventDefault();
-    setRecoverError('');
-
-    // Lock if too many wrong answers in this session
-    if (wrongAnswerCount >= MAX_WRONG_ANSWERS) {
-      setRecoverError('Too many incorrect attempts. Please start the recovery process again.');
-      return;
-    }
-
-    // Check rate limit for recovery attempts
-    const rl = checkRateLimit('recovery');
-    if (!rl.allowed) {
-      setRecoverError(`Too many recovery attempts. Please wait ${formatRetryAfter(rl.retryAfterMs)} before trying again.`);
-      return;
-    }
-
-    // Validate answer is not empty
-    const cleanAnswerInput = sanitizeText(recoverAnswerInput).trim();
-    if (!cleanAnswerInput) {
-      setRecoverError('Please enter your answer.');
-      setRecoverLoading(false);
-      return;
-    }
-    if (cleanAnswerInput.length > 200) {
-      setRecoverError('Answer is too long.');
-      setRecoverLoading(false);
+    if (!isValidEmail(cleanRecoverEmail)) {
+      setRecoverError('Please enter a valid email address.');
       return;
     }
 
     setRecoverLoading(true);
-
-    // Stored answer may be a SHA-256 hex hash (64 chars) or legacy plaintext.
-    // Hash the user's input and compare both ways for backward compatibility.
-    const storedAnswer = (recoverData.answer || '').trim()
-    const inputNormalized = cleanAnswerInput.toLowerCase()
-    const inputHash = await sha256(inputNormalized)
-    const isHashedStored = /^[a-f0-9]{64}$/i.test(storedAnswer)
-    const matches = isHashedStored
-      ? storedAnswer.toLowerCase() === inputHash.toLowerCase()
-      : storedAnswer.toLowerCase() === inputNormalized
-
-    if (!matches) {
-      const newCount = wrongAnswerCount + 1;
-      setWrongAnswerCount(newCount);
-      if (newCount >= MAX_WRONG_ANSWERS) {
-        setRecoverError('Too many incorrect attempts. Please start the recovery process again.');
-        setViewState('recover-email');
-        setRecoverData(null);
-        setRecoverAnswerInput('');
-        setWrongAnswerCount(0);
-      } else {
-        setRecoverError(`Incorrect answer. ${MAX_WRONG_ANSWERS - newCount} attempt${MAX_WRONG_ANSWERS - newCount === 1 ? '' : 's'} remaining.`);
-      }
-      setRecoverLoading(false);
-      return;
-    }
     try {
-      // Fetch the password from the student_credentials collection.
-      // Falls back to the legacy `student_password` field on the user doc
-      // for accounts that pre-date the credentials-collection migration.
-      let revealedPassword = null
-      if (recoverData.uid) {
-        try {
-          const credSnap = await getDoc(doc(db, 'student_credentials', recoverData.uid))
-          if (credSnap.exists()) revealedPassword = credSnap.data().password || null
-        } catch { /* fall through to legacy */ }
-      }
-      if (!revealedPassword) revealedPassword = recoverData.student_password || null
-
-      if (!revealedPassword) {
-        setRecoverError('No password is on file for this account. Please contact the administrator.')
-        setRecoverLoading(false)
-        return
-      }
-      setRecoverData(prev => ({ ...prev, student_password: revealedPassword }))
+      await sendPasswordResetEmail(auth, cleanRecoverEmail);
+      setRecoverSentEmail(cleanRecoverEmail);
       setViewState('recover-success');
-      resetRateLimit('recovery');
     } catch (err) {
       console.error(err);
-      setRecoverError('Failed to retrieve password. Please try again.');
+      if (err?.code === 'auth/user-not-found') {
+        // Avoid confirming whether an email is registered
+        setRecoverSentEmail(cleanRecoverEmail);
+        setViewState('recover-success');
+      } else if (err?.code === 'auth/too-many-requests') {
+        setRecoverError('Too many reset attempts. Please wait a few minutes and try again.');
+      } else if (err?.code === 'auth/invalid-email') {
+        setRecoverError('Please enter a valid email address.');
+      } else if (err?.code === 'auth/network-request-failed') {
+        setRecoverError('Network error. Check your connection and try again.');
+      } else {
+        setRecoverError('Failed to send reset link. Please try again.');
+      }
     }
     setRecoverLoading(false);
   };
@@ -421,7 +314,7 @@ export default function Login() {
                   <div>
                     <div className="flex justify-between items-center mb-1.5">
                       <label htmlFor="login-password" className="text-sm font-semibold text-white/75">Password</label>
-                      <button type="button" onClick={() => { setViewState('recover-email'); setRecoverError(''); setRecoverEmail(''); }} className="text-xs font-medium text-[#F5C900] hover:underline">Forgot password?</button>
+                      <button type="button" onClick={() => { setViewState('recover-email'); setRecoverError(''); setRecoverEmail(''); setRecoverSentEmail(''); }} className="text-xs font-medium text-[#F5C900] hover:underline">Forgot password?</button>
                     </div>
                     <div className="relative">
                       <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/40 pointer-events-none" />
@@ -465,7 +358,7 @@ export default function Login() {
               </div>
             )}
 
-            {/* RECOVERY FLOW - EMAIL STEP */}
+            {/* PASSWORD RESET FLOW - EMAIL STEP */}
             {viewState === 'recover-email' && (
               <div>
                 <button
@@ -476,8 +369,8 @@ export default function Login() {
                 </button>
 
                 <div className="mb-6">
-                  <h2 className="text-[1.75rem] font-bold text-white tracking-tight leading-snug">Account Recovery</h2>
-                  <p className="text-white/50 text-sm mt-1">Enter your school email to begin.</p>
+                  <h2 className="text-[1.75rem] font-bold text-white tracking-tight leading-snug">Reset Password</h2>
+                  <p className="text-white/50 text-sm mt-1">Enter your email address and we'll send you a password reset link.</p>
                 </div>
 
                 {recoverError && (
@@ -489,7 +382,7 @@ export default function Login() {
 
                 <form onSubmit={handleRecoverEmailSubmit} className="space-y-4">
                   <div>
-                    <label htmlFor="recover-email" className="block text-sm font-semibold text-white/75 mb-1.5">School email</label>
+                    <label htmlFor="recover-email" className="block text-sm font-semibold text-white/75 mb-1.5">Email address</label>
                     <div className="relative">
                       <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/40 pointer-events-none" />
                       <input
@@ -504,85 +397,25 @@ export default function Login() {
                     type="submit" disabled={recoverLoading}
                     className="w-full h-10 mt-1 bg-[#262367] text-white rounded-xl text-sm font-bold hover:bg-[#1e1b5e] active:scale-[0.98] transition-all disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg shadow-black/30"
                   >
-                    {recoverLoading ? 'Verifying...' : 'Continue'}
+                    {recoverLoading ? 'Sending…' : 'Send Reset Link'}
                   </button>
                 </form>
               </div>
             )}
 
-            {/* RECOVERY FLOW - QUESTION STEP */}
-            {viewState === 'recover-question' && (
-              <div>
-                <button
-                  onClick={() => { setViewState('recover-email'); setRecoverData(null); setRecoverAnswerInput(''); setWrongAnswerCount(0); setRecoverError(''); }}
-                  className="flex items-center gap-1.5 text-sm font-semibold text-white/50 hover:text-white mb-6 transition"
-                >
-                  <ArrowLeft className="w-4 h-4" /> Back
-                </button>
-
-                <div className="mb-6">
-                  <h2 className="text-[1.75rem] font-bold text-white tracking-tight leading-snug">Security Verification</h2>
-                  <p className="text-white/50 text-sm mt-1">Answer your security question to continue.</p>
-                </div>
-
-                {recoverError && (
-                  <div className="mb-4 flex items-start gap-3 p-3.5 bg-red-500/15 border border-red-400/30 text-red-300 text-sm rounded-xl">
-                    <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                    <span className="leading-snug">{recoverError}</span>
-                  </div>
-                )}
-
-                <form onSubmit={handleRecoverAnswerSubmit} className="space-y-4">
-                  <div className="bg-white/[0.06] p-4 rounded-xl border border-white/[0.12] mb-4">
-                    <p className="text-sm font-semibold text-white/60 mb-1">Security Question:</p>
-                    <p className="text-sm text-white font-medium">{recoverData?.question}</p>
-                  </div>
-                  <div>
-                    <label htmlFor="recover-answer" className="block text-sm font-semibold text-white/75 mb-1.5">Your Answer / PIN</label>
-                    <div className="relative">
-                      <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/40 pointer-events-none" />
-                      <input
-                        id="recover-answer" name="recover-answer"
-                        type="text" value={recoverAnswerInput} onChange={e => setRecoverAnswerInput(e.target.value)}
-                        required placeholder="Enter your answer" maxLength={200} autoComplete="off"
-                        className="w-full h-10 pl-10 pr-4 rounded-xl border border-white/[0.15] bg-white/[0.07] text-sm text-white placeholder-white/35 focus:outline-none focus:bg-white/[0.12] focus:border-[#F5C900]/60 focus:ring-2 focus:ring-[#F5C900]/10 transition"
-                      />
-                    </div>
-                  </div>
-                  <button
-                    type="submit" disabled={recoverLoading}
-                    className="w-full h-10 mt-1 bg-[#262367] text-white rounded-xl text-sm font-bold hover:bg-[#1e1b5e] active:scale-[0.98] transition-all disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg shadow-black/30"
-                  >
-                    {recoverLoading ? 'Verifying...' : 'Verify Answer'}
-                  </button>
-                </form>
-              </div>
-            )}
-
-            {/* RECOVERY FLOW - SUCCESS STEP */}
+            {/* PASSWORD RESET FLOW - SENT STEP */}
             {viewState === 'recover-success' && (
               <div className="text-center py-6">
                 <div className="w-16 h-16 bg-emerald-500/20 rounded-full flex items-center justify-center mx-auto mb-4">
                   <CheckCircle2 className="w-8 h-8 text-emerald-400" />
                 </div>
-                <h2 className="text-2xl font-bold text-white tracking-tight mb-2">Account Verified</h2>
-                <p className="text-white/50 text-sm mb-6 leading-relaxed">
-                  Your recovery details have been verified. Here is your password:
-                </p>
-
-                <div className="bg-white/[0.06] border-2 border-dashed border-white/20 rounded-2xl p-5 mb-6">
-                  <p className="text-xs font-bold uppercase tracking-wider text-white/40 mb-1">Your Password</p>
-                  <p className="text-2xl font-extrabold text-[#F5C900] tracking-wider select-all select-text font-mono">
-                    {recoverData?.student_password}
-                  </p>
-                </div>
-
-                <p className="text-xs text-white/35 mb-6 px-4">
-                  Please make sure to write this down or change it in your settings after logging in.
+                <h2 className="text-2xl font-bold text-white tracking-tight mb-2">Check Your Email</h2>
+                <p className="text-white/60 text-sm mb-6 leading-relaxed">
+                  If an account is registered with <span className="font-semibold text-white">{recoverSentEmail}</span>, a password reset link has been sent. Check your inbox and spam folder.
                 </p>
 
                 <button
-                  onClick={() => { setViewState('login'); setRecoverEmail(''); setRecoverAnswerInput(''); setRecoverData(null); }}
+                  onClick={() => { setViewState('login'); setRecoverEmail(''); setRecoverSentEmail(''); setRecoverError(''); }}
                   className="w-full h-10 bg-[#262367] text-white rounded-xl text-sm font-bold hover:bg-[#1e1b5e] active:scale-[0.98] transition-all flex items-center justify-center shadow-lg shadow-black/30"
                 >
                   Return to Login

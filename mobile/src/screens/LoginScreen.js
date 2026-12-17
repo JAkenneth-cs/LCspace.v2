@@ -3,14 +3,13 @@ import {
   View, Text, TextInput, TouchableOpacity, StyleSheet, Image,
   KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, StatusBar
 } from 'react-native'
-import { signInWithEmailAndPassword, createUserWithEmailAndPassword, deleteUser } from 'firebase/auth'
-import { collection, query, where, getDocs, getDoc, setDoc, doc, addDoc, serverTimestamp, limit } from 'firebase/firestore'
+import { signInWithEmailAndPassword, createUserWithEmailAndPassword, deleteUser, sendPasswordResetEmail } from 'firebase/auth'
+import { collection, query, where, getDocs, setDoc, doc, addDoc, serverTimestamp, limit } from 'firebase/firestore'
 import { auth, db } from '../lib/firebase'
 import { COLORS, FONTS } from '../lib/theme'
 import { useTheme } from '../lib/ThemeContext'
-import { sanitizeText, sanitizeName, sanitizeEmailPrefix, sanitizeEmail, isValidEmail, isValidUspfEmail, isValidPassword, isValidStudentId } from '../lib/validation'
+import { sanitizeText, sanitizeName, sanitizeEmailPrefix, sanitizeEmail, isValidEmail, isValidPassword, isValidStudentId } from '../lib/validation'
 import { checkRateLimit, resetRateLimit, formatRetryAfter } from '../lib/rateLimit'
-import { sha256 } from '../lib/crypto'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Eye, EyeOff, Mail, Lock, User, ArrowRight, ChevronLeft, Check } from 'lucide-react-native'
 
@@ -47,12 +46,9 @@ export default function LoginScreen() {
   const [regConf,  setRegConf]  = useState('')
   const [showDepts,setShowDepts]= useState(false)
 
-  // Forgot / Recover
-  const [forgotEmail,       setForgotEmail]       = useState('')
-  const [recoverData,       setRecoverData]       = useState(null)
-  const [recoverAnswer,     setRecoverAnswer]     = useState('')
-  const [wrongAnswerCount,  setWrongAnswerCount]  = useState(0)
-  const MAX_WRONG_ANSWERS = 3
+  // Forgot / Password Reset
+  const [forgotEmail,    setForgotEmail]    = useState('')
+  const [resetSentEmail, setResetSentEmail] = useState('')
 
   function formatStudentId(val) {
     const digits = val.replace(/[^0-9]/g, '')
@@ -131,9 +127,6 @@ export default function LoginScreen() {
         strike_count: 0,
         created_at: serverTimestamp(),
       })
-      await setDoc(doc(db, 'student_credentials', cred.user.uid), {
-        password: regPass,
-      })
       await addDoc(collection(db,'admin_messages'), {
         subject: 'Welcome to LCspace!',
         message: sanitizeText(`Hi ${name}, your account has been submitted for admin review. Once approved you'll have full access to LCspace.`),
@@ -156,108 +149,34 @@ export default function LoginScreen() {
     setError('')
     const rl = await checkRateLimit('recovery')
     if (!rl.allowed) {
-      setError(`Too many recovery attempts. Please wait ${formatRetryAfter(rl.retryAfterMs)} before trying again.`)
+      setError(`Too many reset attempts. Please wait ${formatRetryAfter(rl.retryAfterMs)} before trying again.`)
       return
     }
     const raw = forgotEmail.trim()
-    if (!raw) { setError('Enter your USPF email.'); return }
+    if (!raw) { setError('Enter your email address.'); return }
+    const clean = raw.includes('@') ? sanitizeEmail(raw) : sanitizeEmailPrefix(raw)
+    const email = clean.includes('@') ? clean : `${clean}@uspf.edu.ph`
+    if (!isValidEmail(email)) {
+      setError('Please enter a valid email address.')
+      return
+    }
     setLoading(true)
     try {
-      const clean = raw.includes('@') ? sanitizeEmail(raw) : sanitizeEmailPrefix(raw)
-      const email = clean.includes('@') ? clean : `${clean}@uspf.edu.ph`
-      if (!isValidUspfEmail(email)) {
-        setError('Please enter a valid USPF email (e.g. student@uspf.edu.ph).')
-        setLoading(false); return
-      }
-      const snap = await getDocs(query(collection(db, 'users'), where('email', '==', email)))
-      if (snap.empty) {
-        setError('No account found with this email.')
-        setLoading(false); return
-      }
-      const u = snap.docs[0].data()
-      if (!u.recovery_question || !u.recovery_answer) {
-        setError('Account recovery is not set up for this user. Please contact the administrator.')
-        setLoading(false); return
-      }
-      if (!u.recovery_email) {
-        setError('No recovery email configured for this account.')
-        setLoading(false); return
-      }
-      setRecoverData({
-        uid:            snap.docs[0].id,
-        question:       u.recovery_question,
-        answer:         u.recovery_answer,
-        recovery_email: u.recovery_email,
-        student_password: u.student_password || null,
-      })
-      setRecoverAnswer('')
-      setWrongAnswerCount(0)
-      setLoading(false)
-      goTo('recover-question')
-    } catch (err) {
-      console.warn('Recovery lookup failed:', err)
-      setError('Failed to verify email. Please try again.')
-      setLoading(false)
-    }
-  }
-
-  async function handleRecoverAnswer() {
-    setError('')
-    if (wrongAnswerCount >= MAX_WRONG_ANSWERS) {
-      setError('Too many incorrect attempts. Please start the recovery process again.')
-      return
-    }
-    const rl = await checkRateLimit('recovery')
-    if (!rl.allowed) {
-      setError(`Too many recovery attempts. Please wait ${formatRetryAfter(rl.retryAfterMs)} before trying again.`)
-      return
-    }
-    const cleanAnswer = sanitizeText(recoverAnswer).trim()
-    if (!cleanAnswer) { setError('Please enter your answer.'); return }
-    if (cleanAnswer.length > 200) { setError('Answer is too long.'); return }
-
-    setLoading(true)
-    const storedAnswer    = (recoverData.answer || '').trim()
-    const inputNormalized = cleanAnswer.toLowerCase()
-    const inputHash       = await sha256(inputNormalized)
-    const isHashedStored  = /^[a-f0-9]{64}$/i.test(storedAnswer)
-    const matches = isHashedStored
-      ? storedAnswer.toLowerCase() === inputHash.toLowerCase()
-      : storedAnswer.toLowerCase() === inputNormalized
-
-    if (!matches) {
-      const newCount = wrongAnswerCount + 1
-      setWrongAnswerCount(newCount)
-      if (newCount >= MAX_WRONG_ANSWERS) {
-        setError('Too many incorrect attempts. Please start the recovery process again.')
-        setRecoverData(null); setRecoverAnswer(''); setWrongAnswerCount(0)
-        goTo('forgot')
-      } else {
-        setError(`Incorrect answer. ${MAX_WRONG_ANSWERS - newCount} attempt${MAX_WRONG_ANSWERS - newCount === 1 ? '' : 's'} remaining.`)
-      }
-      setLoading(false)
-      return
-    }
-    try {
-      let revealed = null
-      if (recoverData.uid) {
-        try {
-          const credSnap = await getDoc(doc(db, 'student_credentials', recoverData.uid))
-          if (credSnap.exists()) revealed = credSnap.data().password || null
-        } catch { /* fall through */ }
-      }
-      if (!revealed) revealed = recoverData.student_password || null
-
-      if (!revealed) {
-        setError('No password is on file for this account. Please contact the administrator.')
-        setLoading(false); return
-      }
-      setRecoverData(prev => ({ ...prev, student_password: revealed }))
-      resetRateLimit('recovery')
+      await sendPasswordResetEmail(auth, email)
+      setResetSentEmail(email)
       goTo('recover-success')
     } catch (err) {
-      console.warn('Reveal password failed:', err)
-      setError('Failed to retrieve password. Please try again.')
+      console.warn('Password reset failed:', err)
+      if (err?.code === 'auth/user-not-found') {
+        setResetSentEmail(email)
+        goTo('recover-success')
+      } else if (err?.code === 'auth/too-many-requests') {
+        setError('Too many reset attempts. Please wait before trying again.')
+      } else if (err?.code === 'auth/invalid-email') {
+        setError('Please enter a valid email address.')
+      } else {
+        setError('Failed to send reset link. Please try again.')
+      }
     }
     setLoading(false)
   }
@@ -431,12 +350,12 @@ export default function LoginScreen() {
             <Text style={s.backText}>Back to Sign In</Text>
           </TouchableOpacity>
 
-          <Text style={s.pageTitle}>Account Recovery</Text>
-          <Text style={s.pageSub}>Step 1 of 2 — Enter your USPF email so we can find your account.</Text>
+          <Text style={s.pageTitle}>Reset Password</Text>
+          <Text style={s.pageSub}>Enter your email address and we'll send you a password reset link.</Text>
 
           {!!error && <View style={s.errorBox}><Text style={s.errorText}>{error}</Text></View>}
 
-          <Text style={s.label}>School email</Text>
+          <Text style={s.label}>Email address</Text>
           <View style={s.inputRow}>
             <Mail size={16} color={COLORS.gray400} style={s.inputIcon} />
             <TextInput style={s.input} placeholder="student@uspf.edu.ph" placeholderTextColor={COLORS.gray400} value={forgotEmail} onChangeText={setForgotEmail} autoCapitalize="none" keyboardType="email-address" />
@@ -444,8 +363,8 @@ export default function LoginScreen() {
 
           <TouchableOpacity onPress={handleForgot} style={s.primaryBtn} disabled={loading} activeOpacity={0.85}>
             {loading
-              ? <><ActivityIndicator color={COLORS.white} /><Text style={[s.primaryBtnText, { marginLeft: 8 }]}>Looking up account…</Text></>
-              : <><Text style={s.primaryBtnText}>Continue</Text><ArrowRight size={18} color={COLORS.white} /></>
+              ? <><ActivityIndicator color={COLORS.white} /><Text style={[s.primaryBtnText, { marginLeft: 8 }]}>Sending…</Text></>
+              : <><Text style={s.primaryBtnText}>Send Reset Link</Text><ArrowRight size={18} color={COLORS.white} /></>
             }
           </TouchableOpacity>
         </ScrollView>
@@ -453,54 +372,7 @@ export default function LoginScreen() {
     </SafeAreaView>
   )
 
-  // ── SECURITY QUESTION ────────────────────────────────────────
-  if (screen === 'recover-question') return (
-    <SafeAreaView style={s.safe}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.white} />
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
-
-          <TouchableOpacity onPress={() => { setRecoverData(null); setRecoverAnswer(''); setWrongAnswerCount(0); goTo('forgot') }} style={s.backBtn}>
-            <ChevronLeft size={18} color={COLORS.primary} />
-            <Text style={s.backText}>Back</Text>
-          </TouchableOpacity>
-
-          <Text style={s.pageTitle}>Security Question</Text>
-          <Text style={s.pageSub}>Step 2 of 2 — Answer your security question to continue.</Text>
-
-          {!!error && <View style={s.errorBox}><Text style={s.errorText}>{error}</Text></View>}
-
-          <Text style={s.label}>Your security question</Text>
-          <View style={[s.inputRow, { paddingVertical: 12, height: 'auto', minHeight: 46 }]}>
-            <Text style={[s.input, { ...FONTS.medium }]}>{recoverData?.question || '—'}</Text>
-          </View>
-
-          <Text style={[s.label, { marginTop: 4 }]}>Your answer</Text>
-          <View style={s.inputRow}>
-            <Lock size={16} color={COLORS.gray400} style={s.inputIcon} />
-            <TextInput
-              style={s.input}
-              placeholder="Type your answer"
-              placeholderTextColor={COLORS.gray400}
-              value={recoverAnswer}
-              onChangeText={setRecoverAnswer}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-          </View>
-
-          <TouchableOpacity onPress={handleRecoverAnswer} style={s.primaryBtn} disabled={loading} activeOpacity={0.85}>
-            {loading
-              ? <><ActivityIndicator color={COLORS.white} /><Text style={[s.primaryBtnText, { marginLeft: 8 }]}>Verifying…</Text></>
-              : <><Text style={s.primaryBtnText}>Verify & Reveal Password</Text><ArrowRight size={18} color={COLORS.white} /></>
-            }
-          </TouchableOpacity>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
-  )
-
-  // ── RECOVERY SUCCESS ─────────────────────────────────────────
+  // ── PASSWORD RESET SENT ──────────────────────────────────────
   return (
     <SafeAreaView style={s.safe}>
       <StatusBar barStyle="dark-content" backgroundColor={COLORS.white} />
@@ -509,24 +381,13 @@ export default function LoginScreen() {
           <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: '#D1FAE5', justifyContent: 'center', alignItems: 'center', marginBottom: 16 }}>
             <Check size={28} color="#059669" strokeWidth={3} />
           </View>
-          <Text style={[s.pageTitle, { textAlign: 'center' }]}>Account Verified</Text>
+          <Text style={[s.pageTitle, { textAlign: 'center' }]}>Check Your Email</Text>
           <Text style={[s.pageSub, { textAlign: 'center', paddingHorizontal: 20 }]}>
-            Your recovery details have been verified. Here is your password:
+            If an account is registered with {resetSentEmail || forgotEmail}, a password reset link has been sent. Please check your inbox and spam folder.
           </Text>
         </View>
 
-        <View style={{ marginTop: 24, paddingVertical: 18, paddingHorizontal: 16, borderRadius: 16, borderWidth: 2, borderStyle: 'dashed', borderColor: COLORS.gray200, backgroundColor: COLORS.gray50, alignItems: 'center' }}>
-          <Text style={{ fontSize: 10, ...FONTS.bold, color: COLORS.gray400, letterSpacing: 1.6, marginBottom: 6 }}>YOUR PASSWORD</Text>
-          <Text selectable style={{ fontSize: 22, ...FONTS.extrabold, color: COLORS.primary, fontFamily: 'monospace', letterSpacing: 1.2 }}>
-            {recoverData?.student_password || ''}
-          </Text>
-        </View>
-
-        <Text style={{ fontSize: 11, color: COLORS.gray400, textAlign: 'center', marginTop: 14, paddingHorizontal: 24, lineHeight: 16 }}>
-          Please make sure to write this down or change it in your settings after logging in.
-        </Text>
-
-        <TouchableOpacity onPress={() => { setRecoverData(null); setRecoverAnswer(''); setWrongAnswerCount(0); setForgotEmail(''); goTo('login') }} style={[s.primaryBtn, { marginTop: 24 }]} activeOpacity={0.85}>
+        <TouchableOpacity onPress={() => { setResetSentEmail(''); setForgotEmail(''); goTo('login') }} style={[s.primaryBtn, { marginTop: 24 }]} activeOpacity={0.85}>
           <Text style={s.primaryBtnText}>Back to Sign In</Text>
         </TouchableOpacity>
       </ScrollView>

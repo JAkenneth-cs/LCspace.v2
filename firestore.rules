@@ -251,15 +251,10 @@ service cloud.firestore {
     }
 
     // ── /student_credentials/{uid} ───────────────────────────
-    // Student portal passwords stored here — NOT in the user doc.
-    // Read is public so the unauthenticated Account Recovery flow can display
-    // the password after the security question has been verified.
-    // Owner can CREATE their own doc at signup; only staff can update/delete.
+    // Plaintext password storage is disabled. Lock all client access;
+    // existing legacy documents can be deleted manually in Firebase Console.
     match /student_credentials/{uid} {
-      allow read:   if true;
-      allow create: if isOwner(uid)
-                       && request.resource.data.keys().hasOnly(['password']);
-      allow update, delete: if isStaff();
+      allow read, write: if false;
     }
 
     // ── /cyberspace_tokens/{bookingId} ───────────────────────

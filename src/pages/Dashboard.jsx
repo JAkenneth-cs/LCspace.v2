@@ -1,13 +1,13 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { signOut, onAuthStateChanged } from 'firebase/auth'
+import { signOut, onAuthStateChanged, sendPasswordResetEmail } from 'firebase/auth'
 import { doc, getDoc, setDoc, deleteDoc, updateDoc, collection, query, where, getDocs, serverTimestamp, onSnapshot, orderBy, addDoc, Timestamp } from 'firebase/firestore'
 import { auth, db } from '../lib/firebase'
 import {
   LayoutDashboard, Calendar, ClipboardList, Monitor, BookOpen,
   LogOut, Lock, AlertTriangle, AlertCircle, CheckCircle2, Building2,
   Clock, CalendarClock, ChevronRight, Users, Shield, Check, Wrench, Megaphone, Trash2, Settings, Mail, HelpCircle, Send, Plus, MailOpen, RefreshCw, Camera, X, Timer, BellRing, Bell,
-  Sun, Moon, CalendarDays, Info, MapPin, Wifi, Power, Coffee, ShieldCheck, AlertOctagon, ChevronDown, ChevronUp, Sparkles, Download,
+  Sun, Moon, CalendarDays, Info, MapPin, Wifi, Power, Coffee, ShieldCheck, AlertOctagon, ChevronDown, ChevronUp, Sparkles, Download, Key,
   PenLine, MessageSquare, ScreenShare, UserPlus, Scale, Menu
 } from 'lucide-react'
 import LoadingScreen from '../components/LoadingScreen'
@@ -2313,8 +2313,6 @@ function Sidebar({ view, setView, displayName, profile, todayBooking, bookings, 
     { key: 'settings', Icon: Settings, label: 'Account Settings' },
   ]
 
-  const missingRecovery = !profile?.recovery_email || !profile?.recovery_question || !profile?.recovery_answer;
-
   // Unseen-mail indicator: count unread direct messages → shows a yellow dot on
   // the Mail nav item, which clears once the student opens Mail (messages read).
   const [unreadMail, setUnreadMail] = useState(0)
@@ -2371,9 +2369,6 @@ function Sidebar({ view, setView, displayName, profile, todayBooking, bookings, 
                 }`}>
               <Icon size={15} className={`flex-shrink-0 ${view === key ? 'text-[#F5C900]' : ''}`} />
               <span className="flex-1">{label}</span>
-              {key === 'settings' && missingRecovery && (
-                <span className="w-2 h-2 rounded-full bg-red-500 absolute right-3 shadow-[0_0_8px_rgba(239,68,68,0.6)]"></span>
-              )}
               {key === 'notifications' && unreadNotifCount > 0 && view !== 'notifications' && (
                 <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#F5C900] text-[#262367] text-[10px] font-extrabold flex items-center justify-center absolute right-3 shadow-[0_0_8px_rgba(245,201,0,0.7)]">
                   {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
@@ -2490,8 +2485,6 @@ function Overview({ firstName, profile, bookings, todayBooking, setView, today, 
     const d = new Date(b.booking_date + 'T00:00')
     return d > new Date() && d <= in3
   })
-
-  const missingRecovery = !profile?.recovery_email || !profile?.recovery_question || !profile?.recovery_answer;
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto">
@@ -3523,15 +3516,9 @@ function AccountSettings({ profile, setProfile }) {
   const [photoMsg, setPhotoMsg] = useState(null);
   const [alertConfig, setAlertConfig] = useState(null);
 
-  // Recovery State
-  const [recoveryEmail, setRecoveryEmail] = useState(profile?.recovery_email || '');
-  const [recoveryQuestion, setRecoveryQuestion] = useState(profile?.recovery_question || '');
-  // Answer is stored hashed — never pre-fill, always require fresh entry on edit.
-  const [recoveryAnswer, setRecoveryAnswer] = useState('');
-  const [recoverySaving, setRecoverySaving] = useState(false);
-  const [recoveryMsg, setRecoveryMsg] = useState(null);
-
-  const missingRecovery = !profile?.recovery_email || !profile?.recovery_question || !profile?.recovery_answer;
+  // Password Reset State
+  const [resetSending, setResetSending] = useState(false);
+  const [resetMsg, setResetMsg] = useState(null);
 
   const BAD_WORDS = ['fuck', 'shit', 'bitch', 'ass', 'cunt', 'dick', 'pussy', 'whore', 'slut', 'fag', 'nigger', 'nigga', 'bastard', 'idiot', 'stupid', 'dumb', 'asshole', 'putangina', 'gago', 'tarantado', 'bobo', 'inutil', 'tangina', 'buraot'];
 
@@ -3731,45 +3718,28 @@ function AccountSettings({ profile, setProfile }) {
     setSaving(false);
   };
 
-  const handleSaveRecovery = async () => {
-    const cleanEmail = sanitizeText(recoveryEmail).trim();
-    const cleanQuestion = sanitizeText(recoveryQuestion).trim();
-    const cleanAnswer = sanitizeText(recoveryAnswer).trim();
-
-    if (!cleanEmail || !cleanQuestion || !cleanAnswer) {
-      setRecoveryMsg({ type: 'error', text: 'All recovery fields are required.' });
+  const handleSendResetLink = async () => {
+    const email = (profile?.email || '').trim();
+    if (!email) {
+      setResetMsg({ type: 'error', text: 'No email address found for your account.' });
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setRecoveryMsg({ type: 'error', text: 'Please enter a valid email address.' });
-      return;
-    }
-
-    setRecoverySaving(true);
-    setRecoveryMsg(null);
+    setResetSending(true);
+    setResetMsg(null);
     try {
-      // Hash the answer before storing — case-insensitive, trimmed.
-      // Even if someone reads the user doc, they only see the hash.
-      const answerHash = await sha256(cleanAnswer.toLowerCase());
-      if (profile?.uid && !sessionStorage.getItem('dev_user')) {
-        await updateDoc(doc(db, 'users', profile.uid), {
-          recovery_email: cleanEmail,
-          recovery_question: cleanQuestion,
-          recovery_answer: answerHash
-        });
+      if (!sessionStorage.getItem('dev_user')) {
+        await sendPasswordResetEmail(auth, email);
       }
-      setProfile(prev => ({
-        ...prev,
-        recovery_email: cleanEmail,
-        recovery_question: cleanQuestion,
-        recovery_answer: answerHash
-      }));
-      setRecoveryMsg({ type: 'success', text: 'Recovery details saved successfully.' });
+      setResetMsg({ type: 'success', text: `Password reset link sent to ${email}. Check your inbox and spam folder.` });
     } catch (err) {
       console.error(err);
-      setRecoveryMsg({ type: 'error', text: 'Failed to save recovery details.' });
+      if (err?.code === 'auth/too-many-requests') {
+        setResetMsg({ type: 'error', text: 'Too many requests. Please wait a few minutes and try again.' });
+      } else {
+        setResetMsg({ type: 'error', text: 'Failed to send password reset email. Please try again.' });
+      }
     }
-    setRecoverySaving(false);
+    setResetSending(false);
   };
 
   return (
@@ -3935,83 +3905,41 @@ function AccountSettings({ profile, setProfile }) {
           </div>
         </div>
 
-        {/* Account Recovery Section */}
+        {/* Password & Security Section */}
         <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
           <div className="p-6 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h3 className="text-lg font-bold text-gray-900 tracking-tight flex items-center gap-2">
-                Account Recovery
-                {missingRecovery && <span className="flex w-2.5 h-2.5 bg-red-500 rounded-full animate-pulse shadow-[0_0_8px_rgba(239,68,68,0.6)]" title="Missing recovery setup"></span>}
+                <Key size={18} className="text-[#262367]" />
+                Password & Security
               </h3>
-              <p className="text-sm text-gray-500 mt-1">Set up recovery details to regain access if you forget your password.</p>
+              <p className="text-sm text-gray-500 mt-1">
+                Send a Firebase password reset link to <span className="font-medium text-gray-700">{profile?.email || 'your email'}</span>.
+              </p>
             </div>
           </div>
-          <div className="p-6 space-y-5">
-            {missingRecovery && (
-              <div className="bg-red-50 border border-red-200 text-red-800 text-sm px-4 py-3 rounded-xl flex items-start gap-3 shadow-sm">
-                <AlertTriangle size={18} className="text-red-600 mt-0.5 flex-shrink-0" />
-                <p><strong>Action Required:</strong> Please configure your recovery email and security question. This is required to reset your password if you lose access to your account.</p>
+          <div className="p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="text-sm text-gray-600">
+                Use the link in your email to choose a new password.
               </div>
-            )}
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              <div className="md:col-span-2">
-                <label htmlFor="recovery-email" className="block text-sm font-semibold text-gray-700 mb-1.5">Recovery Email</label>
-                <input
-                  id="recovery-email" name="recovery-email"
-                  type="email" autoComplete="email"
-                  value={recoveryEmail}
-                  onChange={(e) => setRecoveryEmail(e.target.value)}
-                  placeholder="e.g. personal@example.com"
-                  className="w-full max-w-md px-4 py-2.5 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#262367] focus:border-transparent transition text-sm text-gray-900 shadow-sm"
-                />
-              </div>
-              <div>
-                <label htmlFor="recovery-question" className="block text-sm font-semibold text-gray-700 mb-1.5">Security Question</label>
-                <select
-                  id="recovery-question" name="recovery-question"
-                  autoComplete="off"
-                  value={recoveryQuestion}
-                  onChange={(e) => setRecoveryQuestion(e.target.value)}
-                  className="w-full px-4 py-2.5 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#262367] focus:border-transparent transition text-sm text-gray-900 shadow-sm bg-white"
-                >
-                  <option value="" disabled>Select a question...</option>
-                  <option value="What was the name of your first pet?">What was the name of your first pet?</option>
-                  <option value="In what city were you born?">In what city were you born?</option>
-                  <option value="What is your mother's maiden name?">What is your mother's maiden name?</option>
-                  <option value="What was the model of your first car?">What was the model of your first car?</option>
-                  <option value="What was the name of your elementary school?">What was the name of your elementary school?</option>
-                  <option value="Enter your own recovery PIN code">Enter your own recovery PIN code</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="recovery-answer" className="block text-sm font-semibold text-gray-700 mb-1.5">Answer / PIN Code</label>
-                <input
-                  id="recovery-answer" name="recovery-answer"
-                  type="text" autoComplete="off"
-                  value={recoveryAnswer}
-                  onChange={(e) => setRecoveryAnswer(e.target.value)}
-                  placeholder="Your answer or code"
-                  className="w-full px-4 py-2.5 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#262367] focus:border-transparent transition text-sm text-gray-900 shadow-sm"
-                />
-              </div>
+              <button
+                type="button"
+                onClick={handleSendResetLink}
+                disabled={resetSending || !profile?.email}
+                className="px-5 py-2.5 bg-[#262367] text-white rounded-lg font-semibold text-sm disabled:opacity-50 disabled:cursor-not-allowed hover:bg-[#1a1745] transition shadow-sm flex items-center justify-center gap-2 flex-shrink-0"
+              >
+                <Key size={15} />
+                {resetSending ? 'Sending…' : 'Send Reset Link'}
+              </button>
             </div>
 
-            {recoveryMsg && (
-              <p className={`text-sm flex items-center gap-1.5 font-medium ${recoveryMsg.type === 'error' ? 'text-red-600' : 'text-emerald-600'}`}>
-                {recoveryMsg.type === 'error' ? <AlertTriangle size={14} /> : <CheckCircle2 size={14} />}
-                {recoveryMsg.text}
+            {resetMsg && (
+              <p className={`text-sm flex items-center gap-1.5 font-medium ${resetMsg.type === 'error' ? 'text-red-600' : 'text-emerald-600'}`}>
+                {resetMsg.type === 'error' ? <AlertTriangle size={14} /> : <CheckCircle2 size={14} />}
+                {resetMsg.text}
               </p>
             )}
-          </div>
-          <div className="bg-gray-50 px-6 py-4 flex justify-end border-t border-gray-100">
-            <button
-              onClick={handleSaveRecovery}
-              disabled={recoverySaving}
-              className="px-5 py-2.5 bg-[#262367] text-white rounded-lg font-semibold text-sm disabled:opacity-50 disabled:cursor-not-allowed hover:bg-[#1a1745] transition shadow-sm"
-            >
-              {recoverySaving ? 'Saving...' : 'Save Recovery Details'}
-            </button>
           </div>
         </div>
 

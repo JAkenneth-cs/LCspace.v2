@@ -145,12 +145,6 @@ export default function Register() {
         created_at: serverTimestamp(),
       })
 
-      // Store password in the admin-only `student_credentials` collection
-      // (NOT in the user doc, which is publicly readable for account recovery).
-      await setDoc(doc(db, 'student_credentials', cred.user.uid), {
-        password: form.password,
-      })
-
       // Send automated welcome message (non-blocking)
       try {
         await addDoc(collection(db, 'admin_messages'), {

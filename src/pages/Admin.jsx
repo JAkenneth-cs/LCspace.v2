@@ -1,14 +1,14 @@
 import { useState, useEffect, useMemo, Fragment } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { initializeApp, deleteApp } from 'firebase/app'
-import { collection, onSnapshot, doc, getDoc, updateDoc, addDoc, setDoc, deleteDoc, getDocs, query, orderBy, where, limit, serverTimestamp, increment, deleteField } from 'firebase/firestore'
+import { collection, onSnapshot, doc, getDoc, updateDoc, addDoc, setDoc, deleteDoc, getDocs, query, orderBy, where, limit, serverTimestamp, increment } from 'firebase/firestore'
 import { createUserWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged, getAuth } from 'firebase/auth'
 import { adminDb as db, adminAuth as auth, firebaseConfig } from '../lib/firebase'
 import {
   Shield, Clock, CheckCircle2, Users, Building2, LogOut,
   Search, Upload, UserPlus, Monitor, BookOpen, RotateCcw,
   Trash2, Activity, AlertCircle, ChevronRight, FileText,
-  Mic, Camera, ScreenShare, PhoneOff, Wrench, Megaphone, Settings, Check, Lock, Key,
+  Mic, Camera, ScreenShare, PhoneOff, Wrench, Megaphone, Settings, Check, Lock,
   Mail, MailOpen, HelpCircle, Send, Eye, EyeOff, Folder, X, UserX, UserCheck,
   BarChart2, TrendingUp, TrendingDown, ArrowUpRight, Users2, GraduationCap, CalendarCheck, Scale, Archive, Zap,
   Database, User, Settings2, Info, RefreshCw, Download, Printer, Plus
@@ -2061,85 +2061,33 @@ function Registry({ setAlertConfig }) {
   const [tab, setTab] = useState('list')
   const [selectedProgram, setSelectedProgram] = useState('all')
   const [searchQuery, setSearchQuery] = useState('')
-  const [shownPasswords, setShownPasswords] = useState(new Set())
-  const [passwordModal, setPasswordModal] = useState(null)
-  const [manualPassword, setManualPassword] = useState('')
-  const [savingPassword, setSavingPassword] = useState(false)
-  const [showManualPass, setShowManualPass] = useState(false)
   const [programModal, setProgramModal] = useState(null)
   const [programValue, setProgramValue] = useState('')
   const [savingProgram, setSavingProgram] = useState(false)
-  // student_credentials: { [uid]: string } — stored separately from user docs
-  const [credentialsMap, setCredentialsMap] = useState({})
 
-  useEffect(() => {
-    const unsub = onSnapshot(collection(db, 'student_credentials'), snap => {
-      const map = {}
-      snap.forEach(d => { map[d.id] = d.data().password || '' })
-      setCredentialsMap(map)
-    }, () => { })
-    return unsub
-  }, [])
-
-  function togglePassword(studentId) {
-    setShownPasswords(prev => {
-      const next = new Set(prev)
-      next.has(studentId) ? next.delete(studentId) : next.add(studentId)
-      return next
-    })
-  }
-
-  async function handleSetPassword() {
-    if (!manualPassword.trim() || !passwordModal) return
-    setSavingPassword(true)
-    try {
-      const userDoc = registeredDocs.find(u => u.student_id === passwordModal.student_id)
-      if (userDoc) {
-        // Store in student_credentials collection — NOT in the user doc
-        await setDoc(doc(db, 'student_credentials', userDoc.uid), { password: manualPassword.trim() })
-      }
-      // Also update in csv_data if present
-      const csvRow = csvData.find(c => c.student_id === passwordModal.student_id)
-      if (csvRow) {
-        await updateDoc(doc(db, 'csv_data', csvRow.firestoreId), {
-          student_password: manualPassword.trim(),
-          password: manualPassword.trim()
-        })
-      }
-      setPasswordModal(null)
-      setManualPassword('')
-      setShowManualPass(false)
-    } catch (err) {
-      console.error(err)
-      setAlertConfig({ type: 'alert', title: 'Error', message: 'Failed to save password. Please try again.' })
-    } finally {
-      setSavingPassword(false)
-    }
-  }
-
-  async function handleSendPassword(student) {
+  function handleSendResetLink(student) {
     const recipientDoc = registeredDocs.find(u => u.student_id === student.student_id)
-    const password = recipientDoc
-      ? (credentialsMap[recipientDoc.uid] || recipientDoc.student_password || null)
-      : null
-    if (!password) {
-      setAlertConfig({ type: 'alert', title: 'No Password on File', message: 'No password is recorded for this student. Use "Set" to add one first.' })
+    const targetEmail = (student.email || recipientDoc?.email || '').trim()
+    if (!targetEmail) {
+      setAlertConfig({ type: 'alert', title: 'No Email on File', message: 'No email address is listed for this student.' })
       return
     }
-    try {
-      await addDoc(collection(db, 'admin_messages'), {
-        subject: 'Your Account Password',
-        message: `Hello ${student.name},\n\nYour registered account password is:\n\n${password}\n\nPlease keep this confidential and consider changing your password after logging in.\n\n— LCspace Administration`,
-        recipient_id: student.student_id,
-        recipient_uid: recipientDoc?.uid || null,
-        type: 'password_reset',
-        created_at: serverTimestamp()
-      })
-      setAlertConfig({ type: 'alert', title: 'Password Sent', message: `Password has been sent to ${student.name}'s inbox.` })
-    } catch (err) {
-      console.error(err)
-      setAlertConfig({ type: 'alert', title: 'Error', message: 'Failed to send password.' })
-    }
+    setAlertConfig({
+      type: 'confirm',
+      variant: 'info',
+      title: 'Send Password Reset Link?',
+      message: `Send a password reset email to ${student.name || student.student_id} (${targetEmail})?`,
+      confirmLabel: 'Send Reset Link',
+      onConfirm: async () => {
+        try {
+          await sendPasswordResetEmail(auth, targetEmail)
+          setAlertConfig({ type: 'alert', title: 'Reset Link Sent', message: `If an account exists for ${targetEmail}, a password reset link has been sent.` })
+        } catch (err) {
+          console.error(err)
+          setAlertConfig({ type: 'alert', title: 'Error', message: 'Failed to send password reset email. Ensure the email address is valid and registered.' })
+        }
+      }
+    })
   }
   async function handleSaveProgram() {
     if (!programModal) return
@@ -2302,15 +2250,14 @@ function Registry({ setAlertConfig }) {
 
       let createdUid = null
       if (password && email) {
+        const tempApp = initializeApp(firebaseConfig, 'tempProvision-' + Date.now())
         try {
-          const tempApp = initializeApp(firebaseConfig, 'tempProvision-' + Date.now())
           const tempAuth = getAuth(tempApp)
           const cred = await createUserWithEmailAndPassword(tempAuth, email, password)
           createdUid = cred.user.uid
           await signOut(tempAuth)
+        } finally {
           deleteApp(tempApp).catch(() => {})
-        } catch (authErr) {
-          console.warn('Auth account creation note:', authErr.message)
         }
       }
 
@@ -2326,10 +2273,6 @@ function Registry({ setAlertConfig }) {
           strike_count: 0,
           created_at: serverTimestamp(),
         })
-        await setDoc(doc(db, 'student_credentials', createdUid), {
-          password: password,
-          updated_at: serverTimestamp(),
-        })
       }
 
       await addDoc(collection(db, 'csv_data'), {
@@ -2338,14 +2281,12 @@ function Registry({ setAlertConfig }) {
         email: (newStudent.email || '').trim(),
         program: (newStudent.program || '').trim(),
         department: newStudent.department || '',
-        student_password: password || '',
-        password: password || '',
         created_at: serverTimestamp(),
       })
 
       setNewStudent({ student_id: '', name: '', email: '', program: '', department: '', password: '' })
       setShowAddPass(false)
-      setMsg(createdUid ? 'Student account created and activated with password!' : 'Student added to registry with password.')
+      setMsg(createdUid ? 'Student account created and activated!' : 'Student added to enrollment registry.')
     } catch (err) {
       console.error('Failed to add student:', err)
       setMsg('Failed to add student: ' + err.message)
@@ -2396,21 +2337,6 @@ function Registry({ setAlertConfig }) {
       confirmLabel: 'Reset registration',
       onConfirm: async () => { await deleteDoc(doc(db, 'users', userDoc.uid)) }
     })
-  }
-
-  async function handlePasswordReset(email) {
-    if (!email) {
-      window.alert('No email address is listed for this student.')
-      return
-    }
-    if (!window.confirm(`Send a password reset email to ${email}?`)) return
-    try {
-      await sendPasswordResetEmail(auth, email)
-      window.alert('Password reset link sent successfully.')
-    } catch (err) {
-      console.error(err)
-      window.alert('Failed to send reset email. Ensure the student has registered their account.')
-    }
   }
 
   function handleResetPhotoCooldown(student) {
@@ -2618,7 +2544,7 @@ function Registry({ setAlertConfig }) {
                 </button>
               </div>
               <p className="text-[11px] text-gray-400 mt-1">
-                Enter or generate a password. The student can use this password to log in.
+                Optional. If entered, an active login account is created immediately. Passwords are not saved in the registry.
               </p>
             </div>
 
@@ -2641,10 +2567,6 @@ function Registry({ setAlertConfig }) {
             email: registeredUser ? registeredUser.email : csvUser.email,
             program: registeredUser?.program || csvUser.program || registeredUser?.course || csvUser.course || '',
             department: registeredUser?.department || csvUser.department || '',
-            // Read from new secure collection first, fall back to csvUser password or legacy field
-            student_password: registeredUser
-              ? (credentialsMap[registeredUser.uid] || registeredUser.student_password || csvUser.student_password || csvUser.password || null)
-              : (csvUser.student_password || csvUser.password || null)
           }
         })
 
@@ -2657,7 +2579,6 @@ function Registry({ setAlertConfig }) {
               email: user.email,
               program: user.program || user.course || '',
               department: user.department || '',
-              student_password: credentialsMap[user.uid] || user.student_password || null,
               isUsersOnly: true
             })
           }
@@ -2773,7 +2694,7 @@ function Registry({ setAlertConfig }) {
                   <table className="w-full text-sm">
                     <thead>
                       <tr>
-                        {['Student ID', 'Name', 'Program', 'Email', 'Password', 'Registration', 'Actions'].map(h => (
+                        {['Student ID', 'Name', 'Program', 'Email', 'Registration', 'Actions'].map(h => (
                           <th key={h} className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider whitespace-nowrap">{h}</th>
                         ))}
                       </tr>
@@ -2803,28 +2724,6 @@ function Registry({ setAlertConfig }) {
                             </td>
                             <td className="px-4 py-3 text-gray-500 text-xs whitespace-nowrap">{s.email || '—'}</td>
                             <td className="px-4 py-3 whitespace-nowrap">
-                              {s.student_password ? (
-                                <button onClick={() => { setPasswordModal(s); setManualPassword(s.student_password); setShowManualPass(false) }}
-                                  className="group flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 transition">
-                                  <Key size={11} className="flex-shrink-0" />
-                                  <span className="text-[11px] font-bold">Password Set</span>
-                                  <span className="text-[10px] text-emerald-500 font-mono ml-1">
-                                    {shownPasswords.has(s.student_id) ? s.student_password : '••••'}
-                                  </span>
-                                  <button onClick={(e) => { e.stopPropagation(); togglePassword(s.student_id) }}
-                                    className="text-emerald-400 hover:text-emerald-600 transition ml-0.5 flex-shrink-0">
-                                    {shownPasswords.has(s.student_id) ? <EyeOff size={11} /> : <Eye size={11} />}
-                                  </button>
-                                </button>
-                              ) : (
-                                <button onClick={() => { setPasswordModal(s); setManualPassword(''); setShowManualPass(false) }}
-                                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 hover:bg-amber-100 transition">
-                                  <Key size={11} className="flex-shrink-0" />
-                                  <span className="text-[11px] font-bold">No Password</span>
-                                </button>
-                              )}
-                            </td>
-                            <td className="px-4 py-3 whitespace-nowrap">
                               {isRegistered
                                 ? isPending
                                   ? <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-yellow-50 text-yellow-700">Pending</span>
@@ -2836,9 +2735,10 @@ function Registry({ setAlertConfig }) {
                               <div className="flex items-center gap-1.5">
                                 {isRegistered && (
                                   <>
-                                    <button onClick={() => handleSendPassword(s)}
-                                      className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-xs font-bold transition">
-                                      <Send className="w-3.5 h-3.5" /> Send
+                                    <button onClick={() => handleSendResetLink(s)}
+                                      className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-xs font-bold transition"
+                                      title="Send password reset email">
+                                      <Send className="w-3.5 h-3.5" /> Reset Link
                                     </button>
                                     <button onClick={() => handleDeleteAccount(s)}
                                       className="flex items-center gap-1.5 px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-bold transition"
@@ -2902,88 +2802,6 @@ function Registry({ setAlertConfig }) {
                 <button onClick={handleSaveProgram} disabled={savingProgram}
                   className="flex-1 px-4 py-2 rounded-lg bg-[#262367] text-white text-sm font-semibold hover:bg-[#35318c] transition disabled:opacity-50">
                   {savingProgram ? 'Saving…' : 'Save'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Set / Edit Password Modal */}
-      {passwordModal && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm border border-gray-100">
-            <div className="px-6 py-4 border-b border-gray-100">
-              <h3 className="text-base font-bold text-gray-900">
-                {passwordModal.student_password ? 'Edit Cyberspace Password' : 'Set Cyberspace Password'}
-              </h3>
-              <p className="text-xs text-gray-400 mt-0.5">{passwordModal.name} · <span className="font-mono">{passwordModal.student_id}</span></p>
-            </div>
-            <div className="p-6 space-y-4">
-              {/* Hidden decoys — prevent browser from injecting admin credentials */}
-              <input type="text" autoComplete="username" aria-hidden="true" style={{ display: 'none' }} readOnly tabIndex={-1} />
-              <input type="password" autoComplete="current-password" aria-hidden="true" style={{ display: 'none' }} readOnly tabIndex={-1} />
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold text-gray-700">Password</label>
-                  <button type="button"
-                    onClick={() => {
-                      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#'
-                      let pw = ''
-                      for (let i = 0; i < 10; i++) pw += chars[Math.floor(Math.random() * chars.length)]
-                      setManualPassword(pw)
-                      setShowManualPass(true)
-                    }}
-                    className="flex items-center gap-1 text-[11px] font-bold text-[#262367] hover:text-[#35318c] transition">
-                    <RefreshCw size={11} /> Generate
-                  </button>
-                </div>
-                <div className="relative">
-                  <input
-                    type={showManualPass ? 'text' : 'password'}
-                    value={manualPassword}
-                    onChange={e => setManualPassword(e.target.value)}
-                    placeholder="Enter or generate a password"
-                    autoComplete="new-password"
-                    className="w-full pr-9 pl-3 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-sm focus:outline-none focus:ring-1 focus:ring-[#262367] focus:border-[#262367] focus:bg-white transition font-mono"
-                    autoFocus
-                  />
-                  <button type="button" onClick={() => setShowManualPass(v => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition">
-                    {showManualPass ? <EyeOff size={14} /> : <Eye size={14} />}
-                  </button>
-                </div>
-                {/* Password strength bar */}
-                {manualPassword && (() => {
-                  const len = manualPassword.length
-                  const hasUpper = /[A-Z]/.test(manualPassword)
-                  const hasNum = /[0-9]/.test(manualPassword)
-                  const hasSym = /[^A-Za-z0-9]/.test(manualPassword)
-                  const score = (len >= 8 ? 1 : 0) + (hasUpper ? 1 : 0) + (hasNum ? 1 : 0) + (hasSym ? 1 : 0)
-                  const labels = ['Weak', 'Fair', 'Good', 'Strong']
-                  const colors = ['bg-red-400', 'bg-amber-400', 'bg-blue-400', 'bg-emerald-500']
-                  return (
-                    <div className="mt-2">
-                      <div className="flex gap-1">
-                        {[1,2,3,4].map(i => (
-                          <div key={i} className={`h-1 flex-1 rounded-full transition-all ${i <= score ? colors[score-1] : 'bg-gray-200'}`} />
-                        ))}
-                      </div>
-                      <p className={`text-[10px] font-semibold mt-1 ${['text-red-500','text-amber-500','text-blue-500','text-emerald-600'][score-1] || 'text-gray-400'}`}>
-                        {score > 0 ? labels[score-1] : ''}
-                      </p>
-                    </div>
-                  )
-                })()}
-              </div>
-              <div className="flex gap-3 pt-1">
-                <button onClick={() => { setPasswordModal(null); setManualPassword(''); setShowManualPass(false) }}
-                  className="flex-1 px-4 py-2.5 rounded-xl border border-gray-200 text-sm font-semibold text-gray-700 hover:bg-gray-50 transition">
-                  Cancel
-                </button>
-                <button onClick={handleSetPassword} disabled={savingPassword || !manualPassword.trim()}
-                  className="flex-1 px-4 py-2.5 rounded-xl bg-[#262367] text-white text-sm font-bold hover:bg-[#35318c] transition disabled:opacity-40 flex items-center justify-center gap-1.5">
-                  {savingPassword ? <><div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" /> Saving…</> : <><Key size={13} /> Save Password</>}
                 </button>
               </div>
             </div>
@@ -4776,94 +4594,6 @@ function AdminHelp({ setAlertConfig }) {
 // ─────────────────────────────────────────────────────────────
 // CYBERSPACE ACCESS
 // ─────────────────────────────────────────────────────────────
-function PasswordMigration() {
-  const [status, setStatus] = useState('idle') // idle | running | done | error
-  const [log, setLog] = useState([])
-  const [counts, setCounts] = useState({ migrated: 0, skipped: 0, errors: 0 })
-
-  async function runMigration() {
-    setStatus('running')
-    setLog([])
-    const result = { migrated: 0, skipped: 0, errors: 0 }
-
-    try {
-      const snap = await getDocs(collection(db, 'users'))
-      const users = snap.docs.map(d => ({ uid: d.id, ...d.data() }))
-      setLog(prev => [...prev, `Found ${users.length} user documents.`])
-
-      for (const user of users) {
-        if (!user.student_password) {
-          result.skipped++
-          continue
-        }
-        try {
-          // Write to student_credentials/{uid}
-          await setDoc(doc(db, 'student_credentials', user.uid), {
-            password: user.student_password,
-          }, { merge: true })
-
-          // Remove student_password from user doc
-          await updateDoc(doc(db, 'users', user.uid), { student_password: deleteField() })
-
-          setLog(prev => [...prev, `✓ Migrated: ${user.student_id || user.email || user.uid}`])
-          result.migrated++
-        } catch (e) {
-          setLog(prev => [...prev, `✗ Error for ${user.uid}: ${e.message}`])
-          result.errors++
-        }
-      }
-
-      setCounts(result)
-      setLog(prev => [...prev, `Done — ${result.migrated} migrated, ${result.skipped} skipped (no password), ${result.errors} errors.`])
-      setStatus('done')
-    } catch (e) {
-      setLog(prev => [...prev, `Fatal error: ${e.message}`])
-      setStatus('error')
-    }
-  }
-
-  return (
-    <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 space-y-4">
-      <div>
-        <p className="text-sm font-bold text-gray-800">One-Time Password Migration</p>
-        <p className="text-xs text-gray-500 mt-1">Moves student passwords stored in the <code className="bg-gray-100 px-1 rounded text-[11px]">users</code> collection into the secure <code className="bg-gray-100 px-1 rounded text-[11px]">student_credentials</code> collection. Run this once, then this card can be removed.</p>
-      </div>
-
-      {status === 'idle' && (
-        <button onClick={runMigration}
-          className="flex items-center gap-2 px-4 py-2.5 bg-[#262367] hover:bg-[#35318c] text-white rounded-xl text-xs font-bold transition">
-          <Key size={13} /> Run Migration
-        </button>
-      )}
-
-      {status === 'running' && (
-        <div className="flex items-center gap-2 text-xs text-gray-500">
-          <div className="w-3.5 h-3.5 border-2 border-[#262367]/30 border-t-[#262367] rounded-full animate-spin flex-shrink-0" />
-          Migrating…
-        </div>
-      )}
-
-      {log.length > 0 && (
-        <div className="bg-gray-50 border border-gray-200 rounded-xl p-3 max-h-48 overflow-y-auto font-mono text-[11px] text-gray-600 space-y-0.5">
-          {log.map((line, i) => <div key={i}>{line}</div>)}
-        </div>
-      )}
-
-      {status === 'done' && (
-        <div className="flex items-center gap-2 px-4 py-3 bg-green-50 border border-green-100 rounded-xl text-xs text-green-700">
-          <Check size={13} /> Migration complete — {counts.migrated} passwords moved to <code className="bg-green-100 px-1 rounded">student_credentials</code>.
-        </div>
-      )}
-
-      {status === 'error' && (
-        <div className="flex items-center gap-2 px-4 py-3 bg-red-50 border border-red-100 rounded-xl text-xs text-red-700">
-          <AlertCircle size={13} /> Migration failed. Check the log above.
-        </div>
-      )}
-    </div>
-  )
-}
-
 function CyberspaceAccess() {
   const [tokens, setTokens] = useState([])
   const [regeneratingId, setRegeneratingId] = useState(null)
@@ -4986,8 +4716,6 @@ function CyberspaceAccess() {
           ))}
         </ol>
       </div>
-
-      <PasswordMigration />
     </div>
   )
 }
