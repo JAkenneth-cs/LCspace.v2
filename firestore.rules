@@ -33,17 +33,24 @@ service cloud.firestore {
     //   a user by email and fetch their security question + recovery_email.
     //   (The recovery answer is then validated client-side, and Firebase sends
     //   the reset link only to recovery_email — never the typed input.)
+    // • New self-registrations must start as student + pending + 0 strikes.
     // • Users can update their own non-sensitive fields.
-    // • Only admin can change role / status.
+    // • Only admin can change role / status / strikes or delete user docs.
     match /users/{uid} {
       allow read: if true;
 
-      allow create: if isOwner(uid) && onlyFields([
-        'name', 'student_id', 'email', 'department',
-        'role', 'status', 'strike_count', 'created_at',
-        'preferred_name', 'photo_url', 'photo_updated_at',
-        'recovery_email', 'recovery_question', 'recovery_answer'
-      ]);
+      allow create: if isAdmin() || (
+        isOwner(uid) &&
+        request.resource.data.role == 'student' &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.strike_count == 0 &&
+        onlyFields([
+          'name', 'student_id', 'email', 'department',
+          'role', 'status', 'strike_count', 'created_at',
+          'preferred_name', 'photo_url', 'photo_updated_at',
+          'recovery_email', 'recovery_question', 'recovery_answer'
+        ])
+      );
 
       allow update: if
         // Admin can update anything on any user doc
@@ -55,7 +62,7 @@ service cloud.firestore {
           'recovery_email', 'recovery_question', 'recovery_answer'
         ]));
 
-      allow delete: if isOwner(uid) || isAdmin();
+      allow delete: if isAdmin();
     }
 
     // ── /bookings/{bookingId} ─────────────────────────────────
